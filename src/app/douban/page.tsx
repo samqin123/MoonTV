@@ -385,7 +385,9 @@ function DoubanPageClient() {
               {getPageTitle()}
             </h1>
             <p className='text-sm sm:text-base text-gray-600 dark:text-gray-400'>
-              来自豆瓣的精选内容
+              {doubanData[0]?.id.startsWith('tmdb:')
+                ? '当前显示 TMDB 备用数据'
+                : '来自豆瓣的精选内容'}
             </p>
           </div>
 

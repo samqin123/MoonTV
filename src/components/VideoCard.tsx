@@ -105,7 +105,7 @@ function VideoPoster({
           }}
         />
       )}
-      {fallback && (
+      {(fallback || src.startsWith('https://image.tmdb.org/')) && (
         <a
           href='/credits'
           onClick={(event) => event.stopPropagation()}
@@ -361,7 +361,11 @@ export default function VideoCard({
           src={processImageUrl(actualPoster)}
           title={actualTitle}
           fallbackType={
-            from === 'douban' ? (type === 'movie' ? 'movie' : 'tv') : undefined
+            from === 'douban' && !douban_id?.startsWith('tmdb:')
+              ? type === 'movie'
+                ? 'movie'
+                : 'tv'
+              : undefined
           }
           year={year}
         />
@@ -420,19 +424,21 @@ export default function VideoCard({
         )}
 
         {/* 豆瓣链接 */}
-        {config.showDoubanLink && actualDoubanId && (
-          <a
-            href={`https://movie.douban.com/subject/${actualDoubanId}`}
-            target='_blank'
-            rel='noopener noreferrer'
-            onClick={(e) => e.stopPropagation()}
-            className='absolute top-2 left-2 opacity-0 -translate-x-2 transition-all duration-300 ease-in-out delay-100 group-hover:opacity-100 group-hover:translate-x-0'
-          >
-            <div className='bg-green-500 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-green-600 hover:scale-[1.1] transition-all duration-300 ease-out'>
-              <Link size={16} />
-            </div>
-          </a>
-        )}
+        {config.showDoubanLink &&
+          actualDoubanId &&
+          !actualDoubanId.startsWith('tmdb:') && (
+            <a
+              href={`https://movie.douban.com/subject/${actualDoubanId}`}
+              target='_blank'
+              rel='noopener noreferrer'
+              onClick={(e) => e.stopPropagation()}
+              className='absolute top-2 left-2 opacity-0 -translate-x-2 transition-all duration-300 ease-in-out delay-100 group-hover:opacity-100 group-hover:translate-x-0'
+            >
+              <div className='bg-green-500 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-green-600 hover:scale-[1.1] transition-all duration-300 ease-out'>
+                <Link size={16} />
+              </div>
+            </a>
+          )}
       </div>
 
       {/* 进度条 */}
