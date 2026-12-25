@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { CheckCircle, Heart, Link, PlayCircleIcon } from 'lucide-react';
+import { CheckCircle, Film, Heart, Link, PlayCircleIcon } from 'lucide-react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -37,6 +37,87 @@ interface VideoCardProps {
   type?: string;
 }
 
+function VideoPoster({
+  src,
+  title,
+  fallbackType,
+  year,
+}: {
+  src: string;
+  title: string;
+  fallbackType?: 'movie' | 'tv';
+  year?: string;
+}) {
+  const [loaded, setLoaded] = useState(false);
+  const [primaryFailed, setPrimaryFailed] = useState(!src);
+  const [fallback, setFallback] = useState('');
+  const [fallbackFinished, setFallbackFinished] = useState(false);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
+
+  useEffect(() => {
+    if (!primaryFailed || !fallbackType || !title) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ title, type: fallbackType });
+    if (year && /^\d{4}$/.test(year)) params.set('year', year);
+    fetch(`/api/tmdb-poster?${params}`, { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { poster?: string } | null) => {
+        if (!controller.signal.aborted && data?.poster)
+          setFallback(data.poster);
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (!controller.signal.aborted) setFallbackFinished(true);
+      });
+    return () => controller.abort();
+  }, [primaryFailed, fallbackType, title, year]);
+
+  const imageSrc = primaryFailed ? fallback : src;
+  if (
+    fallbackFailed ||
+    (primaryFailed &&
+      (!fallbackType || !title || (fallbackFinished && !fallback)))
+  ) {
+    return (
+      <div className='absolute inset-0 flex flex-col items-center justify-center gap-2 bg-gray-200 text-gray-600 dark:bg-gray-800 dark:text-gray-300'>
+        <Film size={32} strokeWidth={1.5} aria-hidden='true' />
+        <span className='px-3 text-center text-sm'>{title || '暂无封面'}</span>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {!loaded && <ImagePlaceholder aspectRatio='aspect-[2/3]' />}
+      {imageSrc && (
+        <Image
+          key={imageSrc}
+          src={imageSrc}
+          alt={title}
+          fill
+          className='object-cover'
+          referrerPolicy='no-referrer'
+          onLoadingComplete={() => setLoaded(true)}
+          onError={() => {
+            setLoaded(false);
+            if (primaryFailed) setFallbackFailed(true);
+            else setPrimaryFailed(true);
+          }}
+        />
+      )}
+      {fallback && (
+        <a
+          href='/credits'
+          onClick={(event) => event.stopPropagation()}
+          className='absolute bottom-1 right-1 z-10 rounded bg-black/70 px-1.5 py-0.5 text-xs text-white'
+        >
+          TMDB
+        </a>
+      )}
+    </>
+  );
+}
+
 export default function VideoCard({
   id,
   title = '',
@@ -57,7 +138,6 @@ export default function VideoCard({
 }: VideoCardProps) {
   const router = useRouter();
   const [favorited, setFavorited] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
 
   const isAggregate = from === 'search' && !!items?.length;
 
@@ -274,16 +354,16 @@ export default function VideoCard({
     >
       {/* 海报容器 */}
       <div className='relative aspect-[2/3] overflow-hidden rounded-lg'>
-        {/* 骨架屏 */}
-        {!isLoading && <ImagePlaceholder aspectRatio='aspect-[2/3]' />}
-        {/* 图片 */}
-        <Image
+        <VideoPoster
+          key={`${processImageUrl(
+            actualPoster
+          )}|${actualTitle}|${type}|${year}`}
           src={processImageUrl(actualPoster)}
-          alt={actualTitle}
-          fill
-          className='object-cover'
-          referrerPolicy='no-referrer'
-          onLoadingComplete={() => setIsLoading(true)}
+          title={actualTitle}
+          fallbackType={
+            from === 'douban' ? (type === 'movie' ? 'movie' : 'tv') : undefined
+          }
+          year={year}
         />
 
         {/* 悬浮遮罩 */}
