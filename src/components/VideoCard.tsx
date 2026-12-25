@@ -13,6 +13,7 @@ import {
   saveFavorite,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { getFallbackPoster } from '@/lib/tmdb-poster-client';
 import { SearchResult } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 
@@ -56,20 +57,15 @@ function VideoPoster({
 
   useEffect(() => {
     if (!primaryFailed || !fallbackType || !title) return;
-    const controller = new AbortController();
-    const params = new URLSearchParams({ title, type: fallbackType });
-    if (year && /^\d{4}$/.test(year)) params.set('year', year);
-    fetch(`/api/tmdb-poster?${params}`, { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data: { poster?: string } | null) => {
-        if (!controller.signal.aborted && data?.poster)
-          setFallback(data.poster);
-      })
-      .catch(() => null)
-      .finally(() => {
-        if (!controller.signal.aborted) setFallbackFinished(true);
-      });
-    return () => controller.abort();
+    let active = true;
+    void getFallbackPoster(title, fallbackType, year).then((poster) => {
+      if (!active) return;
+      if (poster) setFallback(poster);
+      setFallbackFinished(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [primaryFailed, fallbackType, title, year]);
 
   const imageSrc = primaryFailed ? fallback : src;

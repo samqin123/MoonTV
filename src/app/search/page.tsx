@@ -165,7 +165,15 @@ function SearchPageClient() {
       const response = await fetch(
         `/api/search?q=${encodeURIComponent(query.trim())}`
       );
+      if (!response.ok) throw new Error('搜索失败');
       const data = await response.json();
+      if (data.failedSources > 0) {
+        window.dispatchEvent(
+          new CustomEvent('globalError', {
+            detail: { message: '部分资源源暂时无法访问，结果可能不完整' },
+          })
+        );
+      }
       let results = data.results;
       if (
         typeof window !== 'undefined' &&
@@ -206,6 +214,11 @@ function SearchPageClient() {
       setShowResults(true);
     } catch (error) {
       setSearchResults([]);
+      window.dispatchEvent(
+        new CustomEvent('globalError', {
+          detail: { message: '搜索失败，请稍后重试' },
+        })
+      );
     } finally {
       setIsLoading(false);
     }
