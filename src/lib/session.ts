@@ -15,6 +15,8 @@ export interface SessionPayload {
   role?: UserRole;
   exp?: number;
   timestamp?: number;
+  /** 会话版本：修改/重置密码时递增，用于让旧会话失效（缺省视为 0） */
+  ver?: number;
   signature?: string;
 }
 
@@ -92,31 +94,52 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** 生成签名原文 */
-export function getSignData(username: string | undefined, exp: number): string {
-  return `${username || ''}:${exp}`;
+/**
+ * 生成签名原文
+ * - 带 ver 的新格式：`${username}:${exp}:${ver}`
+ * - 兼容旧格式（无 ver）：`${username}:${exp}`
+ */
+export function getSignData(
+  username: string | undefined,
+  exp: number,
+  ver?: number
+): string {
+  return ver === undefined
+    ? `${username || ''}:${exp}`
+    : `${username || ''}:${exp}:${ver}`;
 }
 
-/** 生成新的会话 payload（含签名与过期时间） */
+/** 会话版本是否与当前用户版本一致（缺省视为 0） */
+export function isSessionVersionValid(
+  payloadVer: number | undefined,
+  currentVer: number | undefined
+): boolean {
+  return (payloadVer ?? 0) === (currentVer ?? 0);
+}
+
+/** 生成新的会话 payload（含签名、过期时间与会话版本） */
 export async function createSessionPayload(options: {
   username?: string;
   role?: UserRole;
   secret: string;
   maxAgeMs?: number;
   now?: number;
+  ver?: number;
 }): Promise<SessionPayload> {
   const now = options.now ?? Date.now();
   const exp = now + (options.maxAgeMs ?? SESSION_MAX_AGE_MS);
+  const ver = options.ver ?? 0;
   const payload: SessionPayload = {
     role: options.role || 'user',
     exp,
     timestamp: now,
+    ver,
   };
   if (options.username) {
     payload.username = options.username;
   }
   payload.signature = await hmacHex(
-    getSignData(options.username, exp),
+    getSignData(options.username, exp, ver),
     options.secret
   );
   return payload;
@@ -130,7 +153,7 @@ export function isSessionFresh(
   return typeof exp === 'number' && Number.isFinite(exp) && now < exp;
 }
 
-/** 校验新格式会话 payload：过期时间 + HMAC 签名 */
+/** 校验新格式会话 payload：过期时间 + HMAC 签名（兼容无 ver 的旧 Cookie） */
 export async function verifySessionPayload(
   payload: SessionPayload | null,
   secret: string | undefined
@@ -138,7 +161,7 @@ export async function verifySessionPayload(
   if (!payload || !secret) return false;
   if (!payload.signature || !isSessionFresh(payload.exp)) return false;
   return verifyHmacHex(
-    getSignData(payload.username, payload.exp as number),
+    getSignData(payload.username, payload.exp as number, payload.ver),
     payload.signature,
     secret
   );

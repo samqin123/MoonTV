@@ -5,8 +5,10 @@ import { webcrypto } from 'crypto';
 
 import {
   createSessionPayload,
+  getSignData,
   hmacHex,
   isSessionFresh,
+  isSessionVersionValid,
   SESSION_MAX_AGE_MS,
   timingSafeEqual,
   verifyHmacHex,
@@ -97,5 +99,35 @@ describe('session 签名', () => {
     expect(timingSafeEqual('abc', 'abc')).toBe(true);
     expect(timingSafeEqual('abc', 'abd')).toBe(false);
     expect(timingSafeEqual('abc', 'ab')).toBe(false);
+  });
+
+  it('会话版本 ver 参与签名，可通过 isSessionVersionValid 判断失效', async () => {
+    const payload = await createSessionPayload({
+      username: 'alice',
+      secret,
+      ver: 2,
+    });
+    expect(payload.ver).toBe(2);
+    expect(await verifySessionPayload(payload, secret)).toBe(true);
+
+    // 版本一致 / 不一致
+    expect(isSessionVersionValid(payload.ver, 2)).toBe(true);
+    expect(isSessionVersionValid(payload.ver, 3)).toBe(false);
+    expect(isSessionVersionValid(undefined, 0)).toBe(true);
+    expect(isSessionVersionValid(undefined, 1)).toBe(false);
+
+    // 篡改 ver 会导致签名校验失败
+    expect(await verifySessionPayload({ ...payload, ver: 3 }, secret)).toBe(
+      false
+    );
+  });
+
+  it('兼容无 ver 的旧格式签名', async () => {
+    const exp = Date.now() + 60_000;
+    const signature = await hmacHex(`alice:${exp}`, secret);
+    const legacyPayload = { username: 'alice', exp, signature };
+    expect(await verifySessionPayload(legacyPayload, secret)).toBe(true);
+    expect(getSignData('alice', exp)).toBe(`alice:${exp}`);
+    expect(getSignData('alice', exp, 0)).toBe(`alice:${exp}:0`);
   });
 });

@@ -86,10 +86,21 @@ export async function POST(req: NextRequest) {
     ) {
       loginLimiter.reset(ip);
       const response = NextResponse.json({ ok: true });
+      // 读取站长的会话版本（若存在）：修改密码后旧会话立即失效
+      let ownerVer = 0;
+      try {
+        const ownerConfig = await getConfig();
+        ownerVer =
+          ownerConfig.UserConfig.Users.find((u) => u.username === username)
+            ?.sessionVersion ?? 0;
+      } catch {
+        ownerVer = 0;
+      }
       const payload = await createSessionPayload({
         username,
         role: 'owner',
         secret,
+        ver: ownerVer,
       });
       applyAuthCookies(response, req, payload);
       return response;
@@ -122,6 +133,7 @@ export async function POST(req: NextRequest) {
         username,
         role: user?.role || 'user',
         secret,
+        ver: user?.sessionVersion ?? 0,
       });
       applyAuthCookies(response, req, payload);
       return response;

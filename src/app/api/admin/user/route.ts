@@ -2,7 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getVerifiedAuthInfo } from '@/lib/auth';
+import { bumpUserSessionVersion, getActiveAuthInfo } from '@/lib/activeSession';
 import { getConfig, invalidateConfigCache } from '@/lib/config';
 import { getStorage } from '@/lib/db';
 import { IStorage } from '@/lib/types';
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
 
-    const authInfo = await getVerifiedAuthInfo(request);
+    const authInfo = await getActiveAuthInfo(request);
     if (!authInfo || !authInfo.username) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -262,6 +262,8 @@ export async function POST(request: NextRequest) {
           }
 
           await storage.changePassword(targetUsername!, targetPassword);
+          // 让目标用户所有旧会话立即失效
+          await bumpUserSessionVersion(targetUsername!);
           break;
         }
         case 'deleteUser': {

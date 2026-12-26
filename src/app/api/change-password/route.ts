@@ -2,7 +2,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { clearAuthCookies, getVerifiedAuthInfo } from '@/lib/auth';
+import { bumpUserSessionVersion, getActiveAuthInfo } from '@/lib/activeSession';
+import { clearAuthCookies } from '@/lib/auth';
 import { getStorage } from '@/lib/db';
 import { IStorage } from '@/lib/types';
 
@@ -29,7 +30,7 @@ export async function POST(request: NextRequest) {
     const { newPassword } = body;
 
     // 获取并校验认证信息（验签 + 过期时间）
-    const authInfo = await getVerifiedAuthInfo(request);
+    const authInfo = await getActiveAuthInfo(request);
     if (!authInfo || !authInfo.username) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -72,7 +73,10 @@ export async function POST(request: NextRequest) {
     // 修改密码
     await storage.changePassword(username, newPassword);
 
-    // 修改成功后清除当前会话，要求使用新密码重新登录
+    // 递增会话版本：让该用户在所有设备上的旧会话立即失效
+    await bumpUserSessionVersion(username);
+
+    // 清除当前会话 Cookie，要求使用新密码重新登录
     const response = NextResponse.json({ ok: true });
     clearAuthCookies(response, request);
     return response;

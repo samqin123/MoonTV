@@ -4,6 +4,7 @@ import { AUTH_COOKIE_NAME, AUTH_META_COOKIE_NAME } from '@/lib/constants';
 import {
   SESSION_MAX_AGE_MS,
   SessionPayload,
+  timingSafeEqual,
   verifyHmacHex,
   verifySessionPayload,
 } from '@/lib/session';
@@ -168,7 +169,8 @@ export function clearAuthCookies(
 }
 
 /**
- * 服务端校验认证 Cookie 的签名与有效期（用于管理接口等敏感操作的二次校验）
+ * 服务端校验认证 Cookie 的签名与有效期（用于 API 的二次校验）
+ * 兼容：新格式（含 ver）、旧版用户名签名 + timestamp、localstorage 旧版明文密码 Cookie。
  * 返回 null 表示未通过校验。
  */
 export async function getVerifiedAuthInfo(
@@ -177,9 +179,37 @@ export async function getVerifiedAuthInfo(
   const authInfo = getAuthInfoFromCookie(request);
   if (!authInfo) return null;
   const secret = process.env.PASSWORD;
-  const ok = await verifySessionPayload(authInfo, secret);
-  if (!ok) return null;
-  return authInfo;
+  if (!secret) return null;
+
+  // 新格式：签名校验 + exp 过期校验
+  if (await verifySessionPayload(authInfo, secret)) {
+    return authInfo;
+  }
+
+  const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
+
+  // 旧版 localstorage：Cookie 中直接保存站点密码
+  if (
+    storageType === 'localstorage' &&
+    authInfo.password &&
+    timingSafeEqual(authInfo.password, secret)
+  ) {
+    return authInfo;
+  }
+
+  // 旧版数据库模式：仅对 username 签名 + timestamp 在有效期内
+  if (
+    storageType !== 'localstorage' &&
+    authInfo.username &&
+    authInfo.signature &&
+    typeof authInfo.timestamp === 'number' &&
+    Date.now() - authInfo.timestamp <= SESSION_MAX_AGE_MS &&
+    (await verifyLegacySignature(authInfo.username, authInfo.signature, secret))
+  ) {
+    return authInfo;
+  }
+
+  return null;
 }
 
 // 兼容旧版签名的校验（旧格式仅签名 username），供中间件过渡使用
