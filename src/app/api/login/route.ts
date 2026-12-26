@@ -1,8 +1,11 @@
 /* eslint-disable no-console,@typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from 'next/server';
 
+import { applyAuthCookies, clearAuthCookies } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
+import { createRateLimiter, getClientIp } from '@/lib/rateLimit';
+import { createSessionPayload, timingSafeEqual } from '@/lib/session';
 
 export const runtime = 'edge';
 
@@ -15,59 +18,18 @@ const STORAGE_TYPE =
     | 'upstash'
     | undefined) || 'localstorage';
 
-// 生成签名
-async function generateSignature(
-  data: string,
-  secret: string
-): Promise<string> {
-  const encoder = new TextEncoder();
-  const keyData = encoder.encode(secret);
-  const messageData = encoder.encode(data);
-
-  // 导入密钥
-  const key = await crypto.subtle.importKey(
-    'raw',
-    keyData,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-
-  // 生成签名
-  const signature = await crypto.subtle.sign('HMAC', key, messageData);
-
-  // 转换为十六进制字符串
-  return Array.from(new Uint8Array(signature))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-// 生成认证Cookie（带签名）
-async function generateAuthCookie(
-  username?: string,
-  password?: string,
-  role?: 'owner' | 'admin' | 'user',
-  includePassword = false
-): Promise<string> {
-  const authData: any = { role: role || 'user' };
-
-  // 只在需要时包含 password
-  if (includePassword && password) {
-    authData.password = password;
-  }
-
-  if (username && process.env.PASSWORD) {
-    authData.username = username;
-    // 使用密码作为密钥对用户名进行签名
-    const signature = await generateSignature(username, process.env.PASSWORD);
-    authData.signature = signature;
-    authData.timestamp = Date.now(); // 添加时间戳防重放攻击
-  }
-
-  return encodeURIComponent(JSON.stringify(authData));
-}
+// 简单的登录失败限流（单实例内存计数，边缘多实例下为尽力而为）
+const loginLimiter = createRateLimiter({ limit: 10, windowMs: 60 * 1000 });
 
 export async function POST(req: NextRequest) {
+  const ip = getClientIp(req);
+  if (loginLimiter.isLimited(ip)) {
+    return NextResponse.json(
+      { error: '尝试次数过多，请稍后再试' },
+      { status: 429 }
+    );
+  }
+
   try {
     // 本地 / localStorage 模式——仅校验固定密码
     if (STORAGE_TYPE === 'localstorage') {
@@ -76,16 +38,7 @@ export async function POST(req: NextRequest) {
       // 未配置 PASSWORD 时直接放行
       if (!envPassword) {
         const response = NextResponse.json({ ok: true });
-
-        // 清除可能存在的认证cookie
-        response.cookies.set('auth', '', {
-          path: '/',
-          expires: new Date(0),
-          sameSite: 'lax', // 改为 lax 以支持 PWA
-          httpOnly: false, // PWA 需要客户端可访问
-          secure: false, // 根据协议自动设置
-        });
-
+        clearAuthCookies(response, req);
         return response;
       }
 
@@ -94,32 +47,22 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: '密码不能为空' }, { status: 400 });
       }
 
-      if (password !== envPassword) {
+      if (!timingSafeEqual(password, envPassword)) {
+        loginLimiter.record(ip);
         return NextResponse.json(
           { ok: false, error: '密码错误' },
           { status: 401 }
         );
       }
 
-      // 验证成功，设置认证cookie
+      loginLimiter.reset(ip);
+      // 验证成功，设置认证 cookie（仅签名，不包含明文密码）
       const response = NextResponse.json({ ok: true });
-      const cookieValue = await generateAuthCookie(
-        undefined,
-        password,
-        'user',
-        true
-      ); // localstorage 模式包含 password
-      const expires = new Date();
-      expires.setDate(expires.getDate() + 7); // 7天过期
-
-      response.cookies.set('auth', cookieValue, {
-        path: '/',
-        expires,
-        sameSite: 'lax', // 改为 lax 以支持 PWA
-        httpOnly: false, // PWA 需要客户端可访问
-        secure: false, // 根据协议自动设置
+      const payload = await createSessionPayload({
+        role: 'user',
+        secret: envPassword,
       });
-
+      applyAuthCookies(response, req, payload);
       return response;
     }
 
@@ -133,32 +76,36 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '密码不能为空' }, { status: 400 });
     }
 
+    const secret = process.env.PASSWORD || '';
+
     // 可能是站长，直接读环境变量
     if (
       username === process.env.USERNAME &&
-      password === process.env.PASSWORD
+      secret &&
+      timingSafeEqual(password, secret)
     ) {
-      // 验证成功，设置认证cookie
+      loginLimiter.reset(ip);
       const response = NextResponse.json({ ok: true });
-      const cookieValue = await generateAuthCookie(
+      // 读取站长的会话版本（若存在）：修改密码后旧会话立即失效
+      let ownerVer = 0;
+      try {
+        const ownerConfig = await getConfig();
+        ownerVer =
+          ownerConfig.UserConfig.Users.find((u) => u.username === username)
+            ?.sessionVersion ?? 0;
+      } catch {
+        ownerVer = 0;
+      }
+      const payload = await createSessionPayload({
         username,
-        password,
-        'owner',
-        false
-      ); // 数据库模式不包含 password
-      const expires = new Date();
-      expires.setDate(expires.getDate() + 7); // 7天过期
-
-      response.cookies.set('auth', cookieValue, {
-        path: '/',
-        expires,
-        sameSite: 'lax', // 改为 lax 以支持 PWA
-        httpOnly: false, // PWA 需要客户端可访问
-        secure: false, // 根据协议自动设置
+        role: 'owner',
+        secret,
+        ver: ownerVer,
       });
-
+      applyAuthCookies(response, req, payload);
       return response;
     } else if (username === process.env.USERNAME) {
+      loginLimiter.record(ip);
       return NextResponse.json({ error: '用户名或密码错误' }, { status: 401 });
     }
 
@@ -172,31 +119,23 @@ export async function POST(req: NextRequest) {
     try {
       const pass = await db.verifyUser(username, password);
       if (!pass) {
+        loginLimiter.record(ip);
         return NextResponse.json(
           { error: '用户名或密码错误' },
           { status: 401 }
         );
       }
 
-      // 验证成功，设置认证cookie
+      loginLimiter.reset(ip);
+      // 验证成功，设置认证 cookie
       const response = NextResponse.json({ ok: true });
-      const cookieValue = await generateAuthCookie(
+      const payload = await createSessionPayload({
         username,
-        password,
-        user?.role || 'user',
-        false
-      ); // 数据库模式不包含 password
-      const expires = new Date();
-      expires.setDate(expires.getDate() + 7); // 7天过期
-
-      response.cookies.set('auth', cookieValue, {
-        path: '/',
-        expires,
-        sameSite: 'lax', // 改为 lax 以支持 PWA
-        httpOnly: false, // PWA 需要客户端可访问
-        secure: false, // 根据协议自动设置
+        role: user?.role || 'user',
+        secret,
+        ver: user?.sessionVersion ?? 0,
       });
-
+      applyAuthCookies(response, req, payload);
       return response;
     } catch (err) {
       console.error('数据库验证失败', err);

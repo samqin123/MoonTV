@@ -3,7 +3,7 @@
 
 import { ChevronUp, Search, X } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   addSearchHistory,
@@ -12,11 +12,14 @@ import {
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { aggregateSearchResults, sortSearchResults } from '@/lib/searchResults';
 import { SearchResult } from '@/lib/types';
 import { yellowWords } from '@/lib/yellow';
 
 import PageLayout from '@/components/PageLayout';
 import VideoCard from '@/components/VideoCard';
+
+const SEARCH_CACHE_TTL = 5 * 60 * 1000;
 
 function SearchPageClient() {
   // 搜索历史
@@ -30,6 +33,13 @@ function SearchPageClient() {
   const [isLoading, setIsLoading] = useState(false);
   const [showResults, setShowResults] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  // 请求取消与结果缓存，避免重复请求与竞态
+  const abortRef = useRef<AbortController | null>(null);
+  const searchCacheRef = useRef<
+    Map<string, { data: SearchResult[]; ts: number }>
+  >(new Map());
 
   // 获取默认聚合设置：只读取用户本地设置，默认为 true
   const getDefaultAggregate = () => {
@@ -47,50 +57,10 @@ function SearchPageClient() {
   });
 
   // 聚合后的结果（按标题和年份分组）
-  const aggregatedResults = useMemo(() => {
-    const map = new Map<string, SearchResult[]>();
-    searchResults.forEach((item) => {
-      // 使用 title + year + type 作为键，year 必然存在，但依然兜底 'unknown'
-      const key = `${item.title.replaceAll(' ', '')}-${
-        item.year || 'unknown'
-      }-${item.episodes.length === 1 ? 'movie' : 'tv'}`;
-      const arr = map.get(key) || [];
-      arr.push(item);
-      map.set(key, arr);
-    });
-    return Array.from(map.entries()).sort((a, b) => {
-      // 优先排序：标题与搜索词完全一致的排在前面
-      const aExactMatch = a[1][0].title
-        .replaceAll(' ', '')
-        .includes(searchQuery.trim().replaceAll(' ', ''));
-      const bExactMatch = b[1][0].title
-        .replaceAll(' ', '')
-        .includes(searchQuery.trim().replaceAll(' ', ''));
-
-      if (aExactMatch && !bExactMatch) return -1;
-      if (!aExactMatch && bExactMatch) return 1;
-
-      // 年份排序
-      if (a[1][0].year === b[1][0].year) {
-        return a[0].localeCompare(b[0]);
-      } else {
-        // 处理 unknown 的情况
-        const aYear = a[1][0].year;
-        const bYear = b[1][0].year;
-
-        if (aYear === 'unknown' && bYear === 'unknown') {
-          return 0;
-        } else if (aYear === 'unknown') {
-          return 1; // a 排在后面
-        } else if (bYear === 'unknown') {
-          return -1; // b 排在后面
-        } else {
-          // 都是数字年份，按数字大小排序（大的在前面）
-          return aYear > bYear ? -1 : 1;
-        }
-      }
-    });
-  }, [searchResults]);
+  const aggregatedResults = useMemo(
+    () => aggregateSearchResults(searchResults, searchQuery),
+    [searchResults, searchQuery]
+  );
 
   useEffect(() => {
     // 无搜索参数时聚焦搜索框
@@ -107,41 +77,22 @@ function SearchPageClient() {
       }
     );
 
-    // 获取滚动位置的函数 - 专门针对 body 滚动
-    const getScrollTop = () => {
-      return document.body.scrollTop || 0;
-    };
+    // 获取滚动位置：标准模式下滚动容器是 scrollingElement，而不是 body
+    const getScrollTop = () =>
+      document.scrollingElement?.scrollTop ??
+      document.documentElement.scrollTop ??
+      0;
 
-    // 使用 requestAnimationFrame 持续检测滚动位置
-    let isRunning = false;
-    const checkScrollPosition = () => {
-      if (!isRunning) return;
-
-      const scrollTop = getScrollTop();
-      const shouldShow = scrollTop > 300;
-      setShowBackToTop(shouldShow);
-
-      requestAnimationFrame(checkScrollPosition);
-    };
-
-    // 启动持续检测
-    isRunning = true;
-    checkScrollPosition();
-
-    // 监听 body 元素的滚动事件
     const handleScroll = () => {
-      const scrollTop = getScrollTop();
-      setShowBackToTop(scrollTop > 300);
+      setShowBackToTop(getScrollTop() > 300);
     };
-
-    document.body.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
       unsubscribe();
-      isRunning = false; // 停止 requestAnimationFrame 循环
-
-      // 移除 body 滚动事件监听器
-      document.body.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('scroll', handleScroll);
+      abortRef.current?.abort();
     };
   }, []);
 
@@ -160,13 +111,38 @@ function SearchPageClient() {
   }, [searchParams]);
 
   const fetchSearchResults = async (query: string) => {
+    const keyword = query.trim();
+    if (!keyword) return;
+
+    // 命中本地缓存则直接展示，避免重复请求
+    const cached = searchCacheRef.current.get(keyword);
+    if (cached && Date.now() - cached.ts < SEARCH_CACHE_TTL) {
+      setSearchResults(sortSearchResults(cached.data, keyword));
+      setSearchError(null);
+      setShowResults(true);
+      setIsLoading(false);
+      return;
+    }
+
+    // 取消上一次未完成的请求，避免竞态
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       setIsLoading(true);
+      setSearchError(null);
       const response = await fetch(
-        `/api/search?q=${encodeURIComponent(query.trim())}`
+        `/api/search?q=${encodeURIComponent(keyword)}`,
+        { signal: controller.signal }
       );
+      if (!response.ok) {
+        throw new Error(`搜索接口异常: ${response.status}`);
+      }
       const data = await response.json();
-      let results = data.results;
+      let results: SearchResult[] = Array.isArray(data.results)
+        ? data.results
+        : [];
       if (
         typeof window !== 'undefined' &&
         !(window as any).RUNTIME_CONFIG?.DISABLE_YELLOW_FILTER
@@ -176,38 +152,19 @@ function SearchPageClient() {
           return !yellowWords.some((word: string) => typeName.includes(word));
         });
       }
-      setSearchResults(
-        results.sort((a: SearchResult, b: SearchResult) => {
-          // 优先排序：标题与搜索词完全一致的排在前面
-          const aExactMatch = a.title === query.trim();
-          const bExactMatch = b.title === query.trim();
-
-          if (aExactMatch && !bExactMatch) return -1;
-          if (!aExactMatch && bExactMatch) return 1;
-
-          // 如果都匹配或都不匹配，则按原来的逻辑排序
-          if (a.year === b.year) {
-            return a.title.localeCompare(b.title);
-          } else {
-            // 处理 unknown 的情况
-            if (a.year === 'unknown' && b.year === 'unknown') {
-              return 0;
-            } else if (a.year === 'unknown') {
-              return 1; // a 排在后面
-            } else if (b.year === 'unknown') {
-              return -1; // b 排在后面
-            } else {
-              // 都是数字年份，按数字大小排序（大的在前面）
-              return parseInt(a.year) > parseInt(b.year) ? -1 : 1;
-            }
-          }
-        })
-      );
+      searchCacheRef.current.set(keyword, { data: results, ts: Date.now() });
+      setSearchResults(sortSearchResults(results, keyword));
       setShowResults(true);
     } catch (error) {
+      if ((error as Error).name === 'AbortError') return;
       setSearchResults([]);
+      setSearchError('搜索失败，请稍后重试');
+      setShowResults(true);
     } finally {
-      setIsLoading(false);
+      if (abortRef.current === controller) {
+        setIsLoading(false);
+        abortRef.current = null;
+      }
     }
   };
 
@@ -218,28 +175,28 @@ function SearchPageClient() {
 
     // 回显搜索框
     setSearchQuery(trimmed);
-    setIsLoading(true);
-    setShowResults(true);
-
-    router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-    // 直接发请求
-    fetchSearchResults(trimmed);
 
     // 保存到搜索历史 (事件监听会自动更新界面)
     addSearchHistory(trimmed);
+
+    if (searchParams.get('q') === trimmed) {
+      // URL 未变化时不会触发 searchParams 的 effect，这里主动发起请求
+      fetchSearchResults(trimmed);
+    } else {
+      setIsLoading(true);
+      setShowResults(true);
+      // 只通过路由变更触发一次请求，避免重复请求
+      router.push(`/search?q=${encodeURIComponent(trimmed)}`);
+    }
   };
 
   // 返回顶部功能
   const scrollToTop = () => {
+    const scroller = document.scrollingElement || document.documentElement;
     try {
-      // 根据调试结果，真正的滚动容器是 document.body
-      document.body.scrollTo({
-        top: 0,
-        behavior: 'smooth',
-      });
-    } catch (error) {
-      // 如果平滑滚动完全失败，使用立即滚动
-      document.body.scrollTop = 0;
+      scroller.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      scroller.scrollTop = 0;
     }
   };
 
@@ -266,8 +223,16 @@ function SearchPageClient() {
         {/* 搜索结果或搜索历史 */}
         <div className='max-w-[95%] mx-auto mt-12 overflow-visible'>
           {isLoading ? (
-            <div className='flex justify-center items-center h-40'>
-              <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-green-500'></div>
+            <div
+              className='justify-start grid grid-cols-3 gap-x-2 gap-y-14 sm:gap-y-20 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8'
+              aria-label='搜索中'
+            >
+              {Array.from({ length: 12 }).map((_, index) => (
+                <div key={index} className='w-full'>
+                  <div className='relative aspect-[2/3] w-full overflow-hidden rounded-lg bg-gray-200 animate-pulse dark:bg-gray-800' />
+                  <div className='mt-2 h-4 w-3/4 mx-auto bg-gray-200 rounded animate-pulse dark:bg-gray-800' />
+                </div>
+              ))}
             </div>
           ) : showResults ? (
             <section className='mb-12'>
@@ -300,10 +265,11 @@ function SearchPageClient() {
                 className='justify-start grid grid-cols-3 gap-x-2 gap-y-14 sm:gap-y-20 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8'
               >
                 {viewMode === 'agg'
-                  ? aggregatedResults.map(([mapKey, group]) => {
+                  ? aggregatedResults.map(([mapKey, group], index) => {
                       return (
                         <div key={`agg-${mapKey}`} className='w-full'>
                           <VideoCard
+                            eager={index < 6}
                             from='search'
                             items={group}
                             query={
@@ -315,12 +281,13 @@ function SearchPageClient() {
                         </div>
                       );
                     })
-                  : searchResults.map((item) => (
+                  : searchResults.map((item, index) => (
                       <div
                         key={`all-${item.source}-${item.id}`}
                         className='w-full'
                       >
                         <VideoCard
+                          eager={index < 6}
                           id={item.id}
                           title={item.title + ' ' + item.type_name}
                           poster={item.poster}
@@ -341,7 +308,7 @@ function SearchPageClient() {
                     ))}
                 {searchResults.length === 0 && (
                   <div className='col-span-full text-center text-gray-500 py-8 dark:text-gray-400'>
-                    未找到相关结果
+                    {searchError || '未找到相关结果'}
                   </div>
                 )}
               </div>

@@ -14,6 +14,8 @@ export interface AdminConfig {
       username: string;
       role: 'user' | 'admin' | 'owner';
       banned?: boolean;
+      /** 会话版本：每次修改/重置密码递增，旧版本会话随即失效 */
+      sessionVersion?: number;
     }[];
   };
   SourceConfig: {

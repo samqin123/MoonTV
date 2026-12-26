@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { CheckCircle, Heart, Link, PlayCircleIcon } from 'lucide-react';
-import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -14,9 +13,8 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { SearchResult } from '@/lib/types';
-import { processImageUrl } from '@/lib/utils';
 
-import { ImagePlaceholder } from '@/components/ImagePlaceholder';
+import SmartImage from '@/components/SmartImage';
 
 interface VideoCardProps {
   id?: string;
@@ -35,6 +33,8 @@ interface VideoCardProps {
   rate?: string;
   items?: SearchResult[];
   type?: string;
+  /** 首屏或横向列表前几张设为 true，避免移动端懒加载不触发 */
+  eager?: boolean;
 }
 
 export default function VideoCard({
@@ -54,10 +54,10 @@ export default function VideoCard({
   rate,
   items,
   type = '',
+  eager = false,
 }: VideoCardProps) {
   const router = useRouter();
   const [favorited, setFavorited] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
 
   const isAggregate = from === 'search' && !!items?.length;
 
@@ -269,25 +269,21 @@ export default function VideoCard({
 
   return (
     <div
-      className='group relative w-full rounded-lg bg-transparent cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.05] hover:z-[500]'
+      className='group relative w-full rounded-lg bg-transparent cursor-pointer transition-all duration-300 ease-in-out md:hover:scale-[1.05] md:hover:z-[500]'
       onClick={handleClick}
     >
       {/* 海报容器 */}
       <div className='relative aspect-[2/3] overflow-hidden rounded-lg'>
-        {/* 骨架屏 */}
-        {!isLoading && <ImagePlaceholder aspectRatio='aspect-[2/3]' />}
-        {/* 图片 */}
-        <Image
-          src={processImageUrl(actualPoster)}
+        {/* 图片：直连优先，失败自动降级到同源图片代理 */}
+        <SmartImage
+          src={actualPoster}
           alt={actualTitle}
-          fill
-          className='object-cover'
-          referrerPolicy='no-referrer'
-          onLoadingComplete={() => setIsLoading(true)}
+          eager={eager}
+          placeholderAspect='aspect-[2/3]'
         />
 
         {/* 悬浮遮罩 */}
-        <div className='absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 transition-opacity duration-300 ease-in-out group-hover:opacity-100' />
+        <div className='pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 transition-opacity duration-300 ease-in-out md:group-hover:opacity-100' />
 
         {/* 播放按钮 */}
         {config.showPlayButton && (
@@ -300,9 +296,9 @@ export default function VideoCard({
           </div>
         )}
 
-        {/* 操作按钮 */}
+        {/* 操作按钮：触屏常显，桌面端 hover 显示 */}
         {(config.showHeart || config.showCheckCircle) && (
-          <div className='absolute bottom-3 right-3 flex gap-3 opacity-0 translate-y-2 transition-all duration-300 ease-in-out group-hover:opacity-100 group-hover:translate-y-0'>
+          <div className='absolute bottom-3 right-3 flex gap-3 opacity-100 translate-y-0 transition-all duration-300 ease-in-out md:opacity-0 md:translate-y-2 md:group-hover:opacity-100 md:group-hover:translate-y-0'>
             {config.showCheckCircle && (
               <CheckCircle
                 onClick={handleDeleteRecord}
@@ -346,7 +342,7 @@ export default function VideoCard({
             target='_blank'
             rel='noopener noreferrer'
             onClick={(e) => e.stopPropagation()}
-            className='absolute top-2 left-2 opacity-0 -translate-x-2 transition-all duration-300 ease-in-out delay-100 group-hover:opacity-100 group-hover:translate-x-0'
+            className='absolute top-2 left-2 opacity-100 translate-x-0 transition-all duration-300 ease-in-out delay-100 md:opacity-0 md:-translate-x-2 md:group-hover:opacity-100 md:group-hover:translate-x-0'
           >
             <div className='bg-green-500 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-green-600 hover:scale-[1.1] transition-all duration-300 ease-out'>
               <Link size={16} />

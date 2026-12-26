@@ -1,2 +1,8 @@
 .env
 .env*.local
+node_modules
+.next
+.next-*
+.git
+coverage
+*.log

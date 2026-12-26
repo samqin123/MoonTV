@@ -1,8 +1,11 @@
-/* eslint-disable no-console */
-
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAuthInfoFromCookie } from '@/lib/auth';
+import { getAuthInfoFromCookie, verifyLegacySignature } from '@/lib/auth';
+import {
+  SESSION_MAX_AGE_MS,
+  timingSafeEqual,
+  verifySessionPayload,
+} from '@/lib/session';
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -13,8 +16,9 @@ export async function middleware(request: NextRequest) {
   }
 
   const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
+  const secret = process.env.PASSWORD;
 
-  if (!process.env.PASSWORD) {
+  if (!secret) {
     // 如果没有设置密码，重定向到警告页面
     const warningUrl = new URL('/warning', request.url);
     return NextResponse.redirect(warningUrl);
@@ -27,74 +31,38 @@ export async function middleware(request: NextRequest) {
     return handleAuthFailure(request, pathname);
   }
 
-  // localstorage模式：在middleware中完成验证
-  if (storageType === 'localstorage') {
-    if (!authInfo.password || authInfo.password !== process.env.PASSWORD) {
+  // 新格式会话：签名覆盖 `${username}:${exp}`，并校验过期时间
+  if (await verifySessionPayload(authInfo, secret)) {
+    if (storageType !== 'localstorage' && !authInfo.username) {
       return handleAuthFailure(request, pathname);
     }
     return NextResponse.next();
   }
 
-  // 其他模式：只验证签名
-  // 检查是否有用户名（非localStorage模式下密码不存储在cookie中）
-  if (!authInfo.username || !authInfo.signature) {
-    return handleAuthFailure(request, pathname);
+  // ---- 以下为旧版 Cookie 兼容（升级前签发的会话，随 7 天 Cookie 过期自然淘汰） ----
+
+  // localstorage 模式旧版：Cookie 中直接保存站点密码
+  if (
+    storageType === 'localstorage' &&
+    authInfo.password &&
+    timingSafeEqual(authInfo.password, secret)
+  ) {
+    return NextResponse.next();
   }
 
-  // 验证签名（如果存在）
-  if (authInfo.signature) {
-    const isValidSignature = await verifySignature(
-      authInfo.username,
-      authInfo.signature,
-      process.env.PASSWORD || ''
-    );
-
-    // 签名验证通过即可
-    if (isValidSignature) {
-      return NextResponse.next();
-    }
+  // 数据库模式旧版：仅对 username 签名 + timestamp 在有效期内
+  if (
+    storageType !== 'localstorage' &&
+    authInfo.username &&
+    authInfo.signature &&
+    typeof authInfo.timestamp === 'number' &&
+    Date.now() - authInfo.timestamp <= SESSION_MAX_AGE_MS &&
+    (await verifyLegacySignature(authInfo.username, authInfo.signature, secret))
+  ) {
+    return NextResponse.next();
   }
 
-  // 签名验证失败或不存在签名
   return handleAuthFailure(request, pathname);
-}
-
-// 验证签名
-async function verifySignature(
-  data: string,
-  signature: string,
-  secret: string
-): Promise<boolean> {
-  const encoder = new TextEncoder();
-  const keyData = encoder.encode(secret);
-  const messageData = encoder.encode(data);
-
-  try {
-    // 导入密钥
-    const key = await crypto.subtle.importKey(
-      'raw',
-      keyData,
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
-
-    // 将十六进制字符串转换为Uint8Array
-    const signatureBuffer = new Uint8Array(
-      signature.match(/.{1,2}/g)?.map((byte) => parseInt(byte, 16)) || []
-    );
-
-    // 验证签名
-    return await crypto.subtle.verify(
-      'HMAC',
-      key,
-      signatureBuffer,
-      messageData
-    );
-  } catch (error) {
-    console.error('签名验证失败:', error);
-    return false;
-  }
 }
 
 // 处理认证失败的情况
@@ -122,9 +90,11 @@ function shouldSkipAuth(pathname: string): boolean {
     '/favicon.ico',
     '/robots.txt',
     '/manifest.json',
+    '/sw.js',
+    '/workbox-',
     '/icons/',
     '/logo.png',
-    '/screenshot.png',
+    '/screenshot',
   ];
 
   return skipPaths.some((path) => pathname.startsWith(path));
@@ -133,6 +103,6 @@ function shouldSkipAuth(pathname: string): boolean {
 // 配置middleware匹配规则
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|login|warning|api/login|api/register|api/logout|api/cron|api/server-config).*)',
+    '/((?!_next/static|_next/image|favicon.ico|robots.txt|manifest.json|sw.js|workbox-|icons/|logo.png|screenshot|login|warning|api/login|api/register|api/logout|api/cron|api/server-config).*)',
   ],
 };

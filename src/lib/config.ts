@@ -3,6 +3,7 @@
 import { getStorage } from '@/lib/db';
 
 import { AdminConfig } from './admin.types';
+import { DEFAULT_IMAGE_PROXY_PREFIX } from './constants';
 import runtimeConfig from './runtime';
 
 export interface ApiSite {
@@ -14,6 +15,10 @@ export interface ApiSite {
 
 interface ConfigFileStruct {
   cache_time?: number;
+  site_config?: {
+    /** 图片降级代理前缀，例如 /api/image-proxy?url= */
+    image_proxy?: string;
+  };
   api_site: {
     [key: string]: ApiSite;
   };
@@ -22,6 +27,15 @@ interface ConfigFileStruct {
     type: 'movie' | 'tv';
     query: string;
   }[];
+}
+
+/** 解析默认图片代理前缀：环境变量 > config.json > 内置同源代理 */
+function resolveImageProxy(config?: ConfigFileStruct): string {
+  return (
+    process.env.NEXT_PUBLIC_IMAGE_PROXY ||
+    config?.site_config?.image_proxy ||
+    DEFAULT_IMAGE_PROXY_PREFIX
+  );
 }
 
 export const API_CONFIG = {
@@ -47,6 +61,14 @@ export const API_CONFIG = {
 // 在模块加载时根据环境决定配置来源
 let fileConfig: ConfigFileStruct;
 let cachedConfig: AdminConfig;
+// 数据库模式下 getConfig 的进程内缓存（避免每个请求都读一次 DB）
+const CONFIG_CACHE_TTL_MS = 30 * 1000;
+let dbConfigExpiresAt = 0;
+
+/** 配置写入后主动失效缓存 */
+export function invalidateConfigCache(): void {
+  dbConfigExpiresAt = 0;
+}
 
 async function initConfig() {
   if (cachedConfig) {
@@ -199,7 +221,7 @@ async function initConfig() {
             SearchDownstreamMaxPage:
               Number(process.env.NEXT_PUBLIC_SEARCH_MAX_PAGE) || 5,
             SiteInterfaceCacheTime: fileConfig.cache_time || 7200,
-            ImageProxy: process.env.NEXT_PUBLIC_IMAGE_PROXY || '',
+            ImageProxy: resolveImageProxy(fileConfig),
             DoubanProxy: process.env.NEXT_PUBLIC_DOUBAN_PROXY || '',
             DisableYellowFilter:
               process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true',
@@ -247,7 +269,7 @@ async function initConfig() {
         SearchDownstreamMaxPage:
           Number(process.env.NEXT_PUBLIC_SEARCH_MAX_PAGE) || 5,
         SiteInterfaceCacheTime: fileConfig.cache_time || 7200,
-        ImageProxy: process.env.NEXT_PUBLIC_IMAGE_PROXY || '',
+        ImageProxy: resolveImageProxy(fileConfig),
         DoubanProxy: process.env.NEXT_PUBLIC_DOUBAN_PROXY || '',
         DisableYellowFilter:
           process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true',
@@ -282,7 +304,10 @@ export async function getConfig(): Promise<AdminConfig> {
     await initConfig();
     return cachedConfig;
   }
-  // 非 docker 环境且 DB 存储，直接读 db 配置
+  // 非 docker 环境且 DB 存储：命中进程内缓存直接返回，避免每个请求读一次 DB
+  if (cachedConfig && Date.now() < dbConfigExpiresAt) {
+    return cachedConfig;
+  }
   const storage = getStorage();
   let adminConfig: AdminConfig | null = null;
   if (storage && typeof (storage as any).getAdminConfig === 'function') {
@@ -294,6 +319,9 @@ export async function getConfig(): Promise<AdminConfig> {
       adminConfig.CustomCategories = [];
     }
 
+    // 合并文件中的源信息与默认配置
+    fileConfig = runtimeConfig as unknown as ConfigFileStruct;
+
     // 合并一些环境变量配置
     adminConfig.SiteConfig.SiteName = process.env.SITE_NAME || 'MoonTV';
     adminConfig.SiteConfig.Announcement =
@@ -301,15 +329,12 @@ export async function getConfig(): Promise<AdminConfig> {
       '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。';
     adminConfig.UserConfig.AllowRegister =
       process.env.NEXT_PUBLIC_ENABLE_REGISTER === 'true';
-    adminConfig.SiteConfig.ImageProxy =
-      process.env.NEXT_PUBLIC_IMAGE_PROXY || '';
+    adminConfig.SiteConfig.ImageProxy = resolveImageProxy(fileConfig);
     adminConfig.SiteConfig.DoubanProxy =
       process.env.NEXT_PUBLIC_DOUBAN_PROXY || '';
     adminConfig.SiteConfig.DisableYellowFilter =
       process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true';
 
-    // 合并文件中的源信息
-    fileConfig = runtimeConfig as unknown as ConfigFileStruct;
     const apiSiteEntries = Object.entries(fileConfig.api_site);
     const sourceConfigMap = new Map(
       (adminConfig.SourceConfig || []).map((s) => [s.key, s])
@@ -378,9 +403,11 @@ export async function getConfig(): Promise<AdminConfig> {
       });
     }
     cachedConfig = adminConfig;
+    dbConfigExpiresAt = Date.now() + CONFIG_CACHE_TTL_MS;
   } else {
     // DB 无配置，执行一次初始化
     await initConfig();
+    dbConfigExpiresAt = Date.now() + CONFIG_CACHE_TTL_MS;
   }
   return cachedConfig;
 }
@@ -436,7 +463,7 @@ export async function resetConfig() {
       SearchDownstreamMaxPage:
         Number(process.env.NEXT_PUBLIC_SEARCH_MAX_PAGE) || 5,
       SiteInterfaceCacheTime: fileConfig.cache_time || 7200,
-      ImageProxy: process.env.NEXT_PUBLIC_IMAGE_PROXY || '',
+      ImageProxy: resolveImageProxy(fileConfig),
       DoubanProxy: process.env.NEXT_PUBLIC_DOUBAN_PROXY || '',
       DisableYellowFilter:
         process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true',
@@ -476,6 +503,7 @@ export async function resetConfig() {
   cachedConfig.UserConfig = adminConfig.UserConfig;
   cachedConfig.SourceConfig = adminConfig.SourceConfig;
   cachedConfig.CustomCategories = adminConfig.CustomCategories;
+  dbConfigExpiresAt = Date.now() + CONFIG_CACHE_TTL_MS;
 }
 
 export async function getCacheTime(): Promise<number> {

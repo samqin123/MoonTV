@@ -16,7 +16,18 @@ const config: Config = {
         },
       },
       fontFamily: {
-        primary: ['Inter', ...defaultTheme.fontFamily.sans],
+        // 使用系统字体栈，避免构建期访问 Google Fonts
+        primary: [
+          '-apple-system',
+          'BlinkMacSystemFont',
+          'PingFang SC',
+          'Hiragino Sans GB',
+          'Microsoft YaHei',
+          'Segoe UI',
+          'Helvetica Neue',
+          'Arial',
+          ...defaultTheme.fontFamily.sans,
+        ],
       },
       colors: {
         primary: {

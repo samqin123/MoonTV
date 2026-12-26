@@ -30,6 +30,7 @@ body {
 }
 
 html:not(.dark) body {
+  /* 不使用 background-attachment: fixed，避免 iOS Safari 滚动时整页重绘卡顿 */
   background: linear-gradient(
     180deg,
     #e6f3fb 0%,
@@ -39,7 +40,27 @@ html:not(.dark) body {
     #dbe3ea 80%,
     #d3dde6 100%
   );
-  background-attachment: fixed;
+}
+
+/* 图片骨架屏（替代每个实例内联 <style>） */
+@keyframes image-shine {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.image-skeleton {
+  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+  background-size: 200% 100%;
+  animation: image-shine 1.5s linear infinite;
+}
+
+.dark .image-skeleton {
+  background: linear-gradient(90deg, #2d2d2d 25%, #3d3d3d 50%, #2d2d2d 75%);
+  background-size: 200% 100%;
 }
 
 /* 自定义滚动条样式 */

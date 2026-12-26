@@ -2,8 +2,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { getActiveAuthInfo } from '@/lib/activeSession';
 import { AdminConfigResult } from '@/lib/admin.types';
-import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 
 export const runtime = 'edge';
@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const authInfo = getAuthInfoFromCookie(request);
+  const authInfo = await getActiveAuthInfo(request);
   if (!authInfo || !authInfo.username) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -55,7 +55,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         error: '获取管理员配置失败',
-        details: (error as Error).message,
       },
       { status: 500 }
     );

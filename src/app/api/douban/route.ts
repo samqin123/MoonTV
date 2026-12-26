@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
+import { fetchDoubanJson } from '@/lib/doubanFetch';
+import { withCache } from '@/lib/memoryCache';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 
 interface DoubanApiResponse {
@@ -10,38 +12,6 @@ interface DoubanApiResponse {
     cover: string;
     rate: string;
   }>;
-}
-
-async function fetchDoubanData(url: string): Promise<DoubanApiResponse> {
-  // 添加超时控制
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
-
-  // 设置请求选项，包括信号和头部
-  const fetchOptions = {
-    signal: controller.signal,
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-      Referer: 'https://movie.douban.com/',
-      Accept: 'application/json, text/plain, */*',
-    },
-  };
-
-  try {
-    // 尝试直接访问豆瓣API
-    const response = await fetch(url, fetchOptions);
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-
-    return await response.json();
-  } catch (error) {
-    clearTimeout(timeoutId);
-    throw error;
-  }
 }
 
 export const runtime = 'edge';
@@ -91,25 +61,31 @@ export async function GET(request: Request) {
   const target = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${tag}&sort=recommend&page_limit=${pageSize}&page_start=${pageStart}`;
 
   try {
-    // 调用豆瓣 API
-    const doubanData = await fetchDoubanData(target);
-
-    // 转换数据格式
-    const list: DoubanItem[] = doubanData.subjects.map((item) => ({
-      id: item.id,
-      title: item.title,
-      poster: item.cover,
-      rate: item.rate,
-      year: '',
-    }));
-
-    const response: DoubanResult = {
-      code: 200,
-      message: '获取成功',
-      list: list,
-    };
-
     const cacheTime = await getCacheTime();
+    const response: DoubanResult = await withCache(
+      `douban:list:${type}:${tag}:${pageSize}:${pageStart}`,
+      cacheTime,
+      async () => {
+        // 调用豆瓣 API
+        const doubanData = await fetchDoubanJson<DoubanApiResponse>(target);
+
+        // 转换数据格式
+        const list: DoubanItem[] = doubanData.subjects.map((item) => ({
+          id: item.id,
+          title: item.title,
+          poster: item.cover,
+          rate: item.rate,
+          year: '',
+        }));
+
+        return {
+          code: 200,
+          message: '获取成功',
+          list,
+        };
+      }
+    );
+
     return NextResponse.json(response, {
       headers: {
         'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
@@ -118,10 +94,7 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: '获取豆瓣数据失败', details: (error as Error).message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: '获取豆瓣数据失败' }, { status: 500 });
   }
 }
 
@@ -193,13 +166,10 @@ function handleTop250(pageStart: number) {
         },
       });
     })
-    .catch((error) => {
+    .catch(() => {
       clearTimeout(timeoutId);
       return NextResponse.json(
-        {
-          error: '获取豆瓣 Top250 数据失败',
-          details: (error as Error).message,
-        },
+        { error: '获取豆瓣 Top250 数据失败' },
         { status: 500 }
       );
     });

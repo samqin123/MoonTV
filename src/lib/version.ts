@@ -2,7 +2,7 @@
 
 'use client';
 
-const CURRENT_VERSION = '20250804231933';
+const CURRENT_VERSION = '20261226224853';
 
 // 版本检查结果枚举
 export enum UpdateStatus {
@@ -11,11 +11,13 @@ export enum UpdateStatus {
   FETCH_FAILED = 'fetch_failed', // 获取失败
 }
 
-// 远程版本检查URL配置
-const VERSION_CHECK_URLS = [
-  'https://ghfast.top/raw.githubusercontent.com/senshinya/MoonTV/main/VERSION.txt',
-  'https://raw.githubusercontent.com/senshinya/MoonTV/main/VERSION.txt',
-];
+// 远程版本检查URL配置（仅官方源，不再经过第三方镜像）
+const VERSION_CHECK_URL =
+  'https://raw.githubusercontent.com/senshinya/MoonTV/main/VERSION.txt';
+
+// 版本检查结果本地缓存 24 小时，避免每次进入页面都发起外部请求
+const VERSION_CACHE_KEY = 'moontv_version_check_v1';
+const VERSION_CACHE_TTL = 24 * 60 * 60 * 1000;
 
 /**
  * 检查是否有新版本可用
@@ -23,20 +25,41 @@ const VERSION_CHECK_URLS = [
  */
 export async function checkForUpdates(): Promise<UpdateStatus> {
   try {
-    // 尝试从主要URL获取版本信息
-    const primaryVersion = await fetchVersionFromUrl(VERSION_CHECK_URLS[0]);
-    if (primaryVersion) {
-      return compareVersions(primaryVersion);
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(VERSION_CACHE_KEY);
+        if (raw) {
+          const cached = JSON.parse(raw) as {
+            ts: number;
+            status: UpdateStatus;
+          };
+          if (cached && Date.now() - cached.ts < VERSION_CACHE_TTL) {
+            return cached.status;
+          }
+        }
+      } catch {
+        /* ignore cache errors */
+      }
     }
 
-    // 如果主要URL失败，尝试备用URL
-    const backupVersion = await fetchVersionFromUrl(VERSION_CHECK_URLS[1]);
-    if (backupVersion) {
-      return compareVersions(backupVersion);
+    let status: UpdateStatus = UpdateStatus.FETCH_FAILED;
+    const version = await fetchVersionFromUrl(VERSION_CHECK_URL);
+    if (version) {
+      status = compareVersions(version);
     }
 
-    // 如果两个URL都失败，返回获取失败状态
-    return UpdateStatus.FETCH_FAILED;
+    if (typeof window !== 'undefined' && status !== UpdateStatus.FETCH_FAILED) {
+      try {
+        window.localStorage.setItem(
+          VERSION_CACHE_KEY,
+          JSON.stringify({ ts: Date.now(), status })
+        );
+      } catch {
+        /* ignore cache errors */
+      }
+    }
+
+    return status;
   } catch (error) {
     console.error('版本检查失败:', error);
     return UpdateStatus.FETCH_FAILED;

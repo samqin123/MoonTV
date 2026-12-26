@@ -2,11 +2,15 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAuthInfoFromCookie } from '@/lib/auth';
+import { bumpUserSessionVersion, getActiveAuthInfo } from '@/lib/activeSession';
+import { clearAuthCookies } from '@/lib/auth';
 import { getStorage } from '@/lib/db';
 import { IStorage } from '@/lib/types';
 
 export const runtime = 'edge';
+
+const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MAX_LENGTH = 128;
 
 export async function POST(request: NextRequest) {
   const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
@@ -25,8 +29,8 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { newPassword } = body;
 
-    // 获取认证信息
-    const authInfo = getAuthInfoFromCookie(request);
+    // 获取并校验认证信息（验签 + 过期时间）
+    const authInfo = await getActiveAuthInfo(request);
     if (!authInfo || !authInfo.username) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -34,6 +38,17 @@ export async function POST(request: NextRequest) {
     // 验证新密码
     if (!newPassword || typeof newPassword !== 'string') {
       return NextResponse.json({ error: '新密码不得为空' }, { status: 400 });
+    }
+    if (
+      newPassword.length < PASSWORD_MIN_LENGTH ||
+      newPassword.length > PASSWORD_MAX_LENGTH
+    ) {
+      return NextResponse.json(
+        {
+          error: `密码长度需为 ${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} 位`,
+        },
+        { status: 400 }
+      );
     }
 
     const username = authInfo.username;
@@ -58,13 +73,18 @@ export async function POST(request: NextRequest) {
     // 修改密码
     await storage.changePassword(username, newPassword);
 
-    return NextResponse.json({ ok: true });
+    // 递增会话版本：让该用户在所有设备上的旧会话立即失效
+    await bumpUserSessionVersion(username);
+
+    // 清除当前会话 Cookie，要求使用新密码重新登录
+    const response = NextResponse.json({ ok: true });
+    clearAuthCookies(response, request);
+    return response;
   } catch (error) {
     console.error('修改密码失败:', error);
     return NextResponse.json(
       {
         error: '修改密码失败',
-        details: (error as Error).message,
       },
       { status: 500 }
     );

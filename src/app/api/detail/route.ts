@@ -1,7 +1,9 @@
+/* eslint-disable no-console */
 import { NextResponse } from 'next/server';
 
 import { getAvailableApiSites, getCacheTime } from '@/lib/config';
 import { getDetailFromApi } from '@/lib/downstream';
+import { withCache } from '@/lib/memoryCache';
 
 export const runtime = 'edge';
 
@@ -26,8 +28,12 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: '无效的API来源' }, { status: 400 });
     }
 
-    const result = await getDetailFromApi(apiSite, id);
     const cacheTime = await getCacheTime();
+    const result = await withCache(
+      `detail:${apiSite.key}:${id}`,
+      cacheTime,
+      () => getDetailFromApi(apiSite, id)
+    );
 
     return NextResponse.json(result, {
       headers: {
@@ -37,9 +43,7 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: (error as Error).message },
-      { status: 500 }
-    );
+    console.error('获取详情失败:', error);
+    return NextResponse.json({ error: '获取详情失败' }, { status: 500 });
   }
 }

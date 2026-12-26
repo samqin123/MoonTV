@@ -2,8 +2,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAuthInfoFromCookie } from '@/lib/auth';
-import { resetConfig } from '@/lib/config';
+import { getActiveAuthInfo } from '@/lib/activeSession';
+import { invalidateConfigCache, resetConfig } from '@/lib/config';
 
 export const runtime = 'edge';
 
@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const authInfo = getAuthInfoFromCookie(request);
+  const authInfo = await getActiveAuthInfo(request);
   if (!authInfo || !authInfo.username) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -30,6 +30,7 @@ export async function GET(request: NextRequest) {
 
   try {
     await resetConfig();
+    invalidateConfigCache();
 
     return NextResponse.json(
       { ok: true },
@@ -43,7 +44,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         error: '重置管理员配置失败',
-        details: (error as Error).message,
       },
       { status: 500 }
     );

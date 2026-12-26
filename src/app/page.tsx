@@ -2,7 +2,7 @@
 
 'use client';
 
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import Link from 'next/link';
 import { Suspense, useEffect, useState } from 'react';
 
@@ -22,6 +22,42 @@ import PageLayout from '@/components/PageLayout';
 import ScrollableRow from '@/components/ScrollableRow';
 import { useSite } from '@/components/SiteProvider';
 import VideoCard from '@/components/VideoCard';
+
+// 首页豆瓣数据本地缓存：先展示缓存，再后台刷新
+const HOME_CACHE_KEY = 'moontv_home_douban_cache_v1';
+const HOME_CACHE_TTL = 10 * 60 * 1000;
+
+interface HomeCache {
+  ts: number;
+  movies: DoubanItem[];
+  tvShows: DoubanItem[];
+  varietyShows: DoubanItem[];
+}
+
+function readHomeCache(): HomeCache | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(HOME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as HomeCache;
+    if (!parsed || Date.now() - parsed.ts > HOME_CACHE_TTL) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeHomeCache(data: Omit<HomeCache, 'ts'>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      HOME_CACHE_KEY,
+      JSON.stringify({ ...data, ts: Date.now() })
+    );
+  } catch {
+    /* 忽略存储异常（隐私模式/配额不足） */
+  }
+}
 
 function HomeClient() {
   const [activeTab, setActiveTab] = useState<'home' | 'favorites'>('home');
@@ -60,9 +96,18 @@ function HomeClient() {
   const [favoriteItems, setFavoriteItems] = useState<FavoriteItem[]>([]);
 
   useEffect(() => {
+    // 先使用本地缓存秒开，再后台刷新
+    const cached = readHomeCache();
+    if (cached) {
+      setHotMovies(cached.movies);
+      setHotTvShows(cached.tvShows);
+      setHotVarietyShows(cached.varietyShows);
+      setLoading(false);
+    }
+
     const fetchDoubanData = async () => {
       try {
-        setLoading(true);
+        if (!cached) setLoading(true);
 
         // 并行获取热门电影、热门剧集和热门综艺
         const [moviesData, tvShowsData, varietyShowsData] = await Promise.all([
@@ -75,16 +120,25 @@ function HomeClient() {
           getDoubanCategories({ kind: 'tv', category: 'show', type: 'show' }),
         ]);
 
-        if (moviesData.code === 200) {
-          setHotMovies(moviesData.list);
-        }
+        const movies =
+          moviesData.code === 200 ? moviesData.list : cached?.movies || [];
+        const tvShows =
+          tvShowsData.code === 200 ? tvShowsData.list : cached?.tvShows || [];
+        const varietyShows =
+          varietyShowsData.code === 200
+            ? varietyShowsData.list
+            : cached?.varietyShows || [];
 
-        if (tvShowsData.code === 200) {
-          setHotTvShows(tvShowsData.list);
-        }
+        setHotMovies(movies);
+        setHotTvShows(tvShows);
+        setHotVarietyShows(varietyShows);
 
-        if (varietyShowsData.code === 200) {
-          setHotVarietyShows(varietyShowsData.list);
+        if (movies.length || tvShows.length || varietyShows.length) {
+          writeHomeCache({
+            movies,
+            tvShows,
+            varietyShows,
+          });
         }
       } catch (error) {
         console.error('获取豆瓣数据失败:', error);
@@ -248,6 +302,7 @@ function HomeClient() {
                           className='min-w-[96px] w-24 sm:min-w-[180px] sm:w-44'
                         >
                           <VideoCard
+                            eager={index < 6}
                             from='douban'
                             title={movie.title}
                             poster={movie.poster}
@@ -296,6 +351,7 @@ function HomeClient() {
                           className='min-w-[96px] w-24 sm:min-w-[180px] sm:w-44'
                         >
                           <VideoCard
+                            eager={index < 6}
                             from='douban'
                             title={show.title}
                             poster={show.poster}
@@ -343,6 +399,7 @@ function HomeClient() {
                           className='min-w-[96px] w-24 sm:min-w-[180px] sm:w-44'
                         >
                           <VideoCard
+                            eager={index < 6}
                             from='douban'
                             title={show.title}
                             poster={show.poster}
@@ -373,7 +430,9 @@ function HomeClient() {
                 onClick={() => handleCloseAnnouncement(announcement)}
                 className='text-gray-400 hover:text-gray-500 dark:text-gray-500 dark:hover:text-white transition-colors'
                 aria-label='关闭'
-              ></button>
+              >
+                <X className='w-5 h-5' />
+              </button>
             </div>
             <div className='mb-6'>
               <div className='relative overflow-hidden rounded-lg mb-4 bg-green-50 dark:bg-green-900/20'>

@@ -2,30 +2,50 @@
 
 import Hls from 'hls.js';
 
+import { DEFAULT_IMAGE_PROXY_PREFIX } from './constants';
+import { cleanHtmlTags } from './text';
+
+// 保留原有导出路径，避免破坏外部引用
+export { cleanHtmlTags };
+
 /**
- * 获取图片代理 URL 设置
+ * 站点内置的同源图片代理前缀（Cloudflare Pages / Edge Runtime 可用）
+ * 策略：直连优先，直连失败时自动降级到该代理
+ */
+export { DEFAULT_IMAGE_PROXY_PREFIX };
+
+/** 读取站点注入的图片代理前缀（作为降级通道，不主动强制走代理） */
+function getServerImageProxyPrefix(): string | null {
+  if (typeof window === 'undefined') return null;
+  const serverImageProxy = (window as any).RUNTIME_CONFIG?.IMAGE_PROXY;
+  return typeof serverImageProxy === 'string' && serverImageProxy.trim()
+    ? serverImageProxy.trim()
+    : null;
+}
+
+/**
+ * 获取强制图片代理 URL：仅当用户在设置中显式开启「启用图片代理」时返回。
+ * 默认策略为「直连优先，失败降级到同源代理」，因此不会因为站点默认代理而强制走代理。
  */
 export function getImageProxyUrl(): string | null {
   if (typeof window === 'undefined') return null;
 
-  // 本地未开启图片代理，则不使用代理
   const enableImageProxy = localStorage.getItem('enableImageProxy');
-  if (enableImageProxy !== null) {
-    if (!JSON.parse(enableImageProxy) as boolean) {
+  if (enableImageProxy === null) return null;
+  try {
+    if (!(JSON.parse(enableImageProxy) as boolean)) {
       return null;
     }
+  } catch {
+    return null;
   }
 
   const localImageProxy = localStorage.getItem('imageProxyUrl');
-  if (localImageProxy != null) {
-    return localImageProxy.trim() ? localImageProxy.trim() : null;
+  if (localImageProxy && localImageProxy.trim()) {
+    return localImageProxy.trim();
   }
 
-  // 如果未设置，则使用全局对象
-  const serverImageProxy = (window as any).RUNTIME_CONFIG?.IMAGE_PROXY;
-  return serverImageProxy && serverImageProxy.trim()
-    ? serverImageProxy.trim()
-    : null;
+  return getServerImageProxyPrefix() || DEFAULT_IMAGE_PROXY_PREFIX;
 }
 
 /**
@@ -38,6 +58,41 @@ export function processImageUrl(originalUrl: string): string {
   if (!proxyUrl) return originalUrl;
 
   return `${proxyUrl}${encodeURIComponent(originalUrl)}`;
+}
+
+/**
+ * 获取降级用的图片代理前缀：
+ * 优先使用用户显式配置的代理，其次站点配置（config.json / 环境变量），最后内置同源代理
+ */
+export function getFallbackImageProxyPrefix(): string {
+  return (
+    getImageProxyUrl() ||
+    getServerImageProxyPrefix() ||
+    DEFAULT_IMAGE_PROXY_PREFIX
+  );
+}
+
+/**
+ * 将图片地址转换为走代理的地址（用于直连失败后的降级）
+ */
+export function toProxyImageUrl(originalUrl: string): string {
+  if (!originalUrl) return originalUrl;
+  return `${getFallbackImageProxyPrefix()}${encodeURIComponent(originalUrl)}`;
+}
+
+/**
+ * 在 HTTPS 页面下将 http:// 图片升级为 https://，避免浏览器拦截混合内容
+ * 仅在浏览器端调用
+ */
+export function upgradeImageUrlToHttps(originalUrl: string): string {
+  if (!originalUrl || typeof window === 'undefined') return originalUrl;
+  if (
+    window.location.protocol === 'https:' &&
+    originalUrl.startsWith('http://')
+  ) {
+    return `https://${originalUrl.slice('http://'.length)}`;
+  }
+  return originalUrl;
 }
 
 /**
@@ -78,27 +133,52 @@ export function processDoubanUrl(originalUrl: string): string {
   return `${proxyUrl}${encodeURIComponent(originalUrl)}`;
 }
 
-export function cleanHtmlTags(text: string): string {
-  if (!text) return '';
-  return text
-    .replace(/<[^>]+>/g, '\n') // 将 HTML 标签替换为换行
-    .replace(/\n+/g, '\n') // 将多个连续换行合并为一个
-    .replace(/[ \t]+/g, ' ') // 将多个连续空格和制表符合并为一个空格，但保留换行符
-    .replace(/^\n+|\n+$/g, '') // 去掉首尾换行
-    .replace(/&nbsp;/g, ' ') // 将 &nbsp; 替换为空格
-    .trim(); // 去掉首尾空格
+interface VideoProbeResult {
+  quality: string;
+  loadSpeed: string;
+  pingTime: number;
 }
 
+// 测速结果按播放地址缓存，避免反复进入/切换播放页时重复拉取首个 TS 分片
+const VIDEO_PROBE_CACHE = new Map<
+  string,
+  { value: VideoProbeResult; expiresAt: number }
+>();
+const VIDEO_PROBE_TTL_MS = 30 * 60 * 1000;
+const VIDEO_PROBE_MAX_ENTRIES = 100;
+
 /**
- * 从m3u8地址获取视频质量等级和网络信息
+ * 从m3u8地址获取视频质量等级和网络信息（带 30 分钟缓存）
  * @param m3u8Url m3u8播放列表的URL
  * @returns Promise<{quality: string, loadSpeed: string, pingTime: number}> 视频质量等级和网络信息
  */
-export async function getVideoResolutionFromM3u8(m3u8Url: string): Promise<{
-  quality: string; // 如720p、1080p等
-  loadSpeed: string; // 自动转换为KB/s或MB/s
-  pingTime: number; // 网络延迟（毫秒）
-}> {
+export async function getVideoResolutionFromM3u8(
+  m3u8Url: string
+): Promise<VideoProbeResult> {
+  const cached = VIDEO_PROBE_CACHE.get(m3u8Url);
+  if (cached) {
+    if (cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+    VIDEO_PROBE_CACHE.delete(m3u8Url);
+  }
+
+  const result = await probeVideoResolution(m3u8Url);
+
+  if (VIDEO_PROBE_CACHE.size >= VIDEO_PROBE_MAX_ENTRIES) {
+    const oldest = VIDEO_PROBE_CACHE.keys().next().value;
+    if (oldest !== undefined) VIDEO_PROBE_CACHE.delete(oldest);
+  }
+  VIDEO_PROBE_CACHE.set(m3u8Url, {
+    value: result,
+    expiresAt: Date.now() + VIDEO_PROBE_TTL_MS,
+  });
+  return result;
+}
+
+async function probeVideoResolution(
+  m3u8Url: string
+): Promise<VideoProbeResult> {
   try {
     // 直接使用m3u8 URL作为视频源，避免CORS问题
     return new Promise((resolve, reject) => {

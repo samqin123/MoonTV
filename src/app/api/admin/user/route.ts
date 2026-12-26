@@ -2,8 +2,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAuthInfoFromCookie } from '@/lib/auth';
-import { getConfig } from '@/lib/config';
+import { bumpUserSessionVersion, getActiveAuthInfo } from '@/lib/activeSession';
+import { getConfig, invalidateConfigCache } from '@/lib/config';
 import { getStorage } from '@/lib/db';
 import { IStorage } from '@/lib/types';
 
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
 
-    const authInfo = getAuthInfoFromCookie(request);
+    const authInfo = await getActiveAuthInfo(request);
     if (!authInfo || !authInfo.username) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -262,6 +262,8 @@ export async function POST(request: NextRequest) {
           }
 
           await storage.changePassword(targetUsername!, targetPassword);
+          // 让目标用户所有旧会话立即失效
+          await bumpUserSessionVersion(targetUsername!);
           break;
         }
         case 'deleteUser': {
@@ -314,6 +316,7 @@ export async function POST(request: NextRequest) {
     // 将更新后的配置写入数据库
     if (storage && typeof (storage as any).setAdminConfig === 'function') {
       await (storage as any).setAdminConfig(adminConfig);
+      invalidateConfigCache();
     }
 
     return NextResponse.json(
@@ -329,7 +332,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error: '用户管理操作失败',
-        details: (error as Error).message,
       },
       { status: 500 }
     );
