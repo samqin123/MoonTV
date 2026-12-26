@@ -65,6 +65,14 @@ const nextConfig = {
 };
 
 const withPWA = require('next-pwa')({
+  runtimeCaching: [
+    {
+      urlPattern: ({ url, sameOrigin }) =>
+        sameOrigin && /^\/api\/(search|detail|admin)(\/|$)/.test(url.pathname),
+      handler: 'NetworkOnly',
+    },
+    ...require('next-pwa/cache'),
+  ],
   dest: 'public',
   disable: process.env.NODE_ENV === 'development',
   register: true,

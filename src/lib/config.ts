@@ -162,6 +162,7 @@ async function initConfig() {
             adminConfig!.UserConfig.Users.push({
               username: uname,
               role: 'user',
+              groupId: adminConfig!.UserConfig.defaultGroupId,
             });
           }
         });
@@ -478,14 +479,4 @@ export async function resetConfig() {
 export async function getCacheTime(): Promise<number> {
   const config = await getConfig();
   return config.SiteConfig.SiteInterfaceCacheTime || 7200;
-}
-
-export async function getAvailableApiSites(): Promise<ApiSite[]> {
-  const config = await getConfig();
-  return config.SourceConfig.filter((s) => !s.disabled).map((s) => ({
-    key: s.key,
-    name: s.name,
-    api: s.api,
-    detail: s.detail,
-  }));
 }

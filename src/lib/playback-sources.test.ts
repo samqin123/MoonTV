@@ -53,7 +53,9 @@ describe('播放页换源', () => {
       .mockResolvedValueOnce(ok({ results: [second] }))
       .mockResolvedValueOnce(ok(first));
     expect(await loadPlaybackSources(request)).toEqual([first, second]);
-    expect(mockFetch).toHaveBeenLastCalledWith('/api/detail?source=a&id=11');
+    expect(mockFetch).toHaveBeenLastCalledWith('/api/detail?source=a&id=11', {
+      cache: 'no-store',
+    });
   });
 
   it('旧收藏片名带分类时，按详情中的原始片名补搜', async () => {

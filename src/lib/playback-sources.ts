@@ -26,7 +26,7 @@ async function getDetail(
   id: string
 ): Promise<SearchResult | null> {
   const params = new URLSearchParams({ source, id });
-  const response = await fetch('/api/detail?' + params);
+  const response = await fetch('/api/detail?' + params, { cache: 'no-store' });
   return response.ok ? response.json() : null;
 }
 

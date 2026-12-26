@@ -1,10 +1,10 @@
-import { getAvailableApiSites } from '@/lib/config';
+import type { ApiSite } from '@/lib/config';
 import { SearchResult } from '@/lib/types';
 
 import { getDetailFromApi, searchFromApi } from './downstream';
 
 interface FetchVideoDetailOptions {
-  source: string;
+  apiSite: ApiSite;
   id: string;
   fallbackTitle?: string;
 }
@@ -15,22 +15,17 @@ interface FetchVideoDetailOptions {
  * 2. 若搜索未命中或未提供 fallbackTitle，则直接调用 /api/detail。
  */
 export async function fetchVideoDetail({
-  source,
+  apiSite,
   id,
   fallbackTitle = '',
 }: FetchVideoDetailOptions): Promise<SearchResult> {
   // 优先通过搜索接口查找精确匹配
-  const apiSites = await getAvailableApiSites();
-  const apiSite = apiSites.find((site) => site.key === source);
-  if (!apiSite) {
-    throw new Error('无效的API来源');
-  }
   if (fallbackTitle) {
     try {
       const searchData = await searchFromApi(apiSite, fallbackTitle.trim());
       const exactMatch = searchData.find(
         (item: SearchResult) =>
-          item.source.toString() === source.toString() &&
+          item.source === apiSite.key &&
           item.id.toString() === id.toString()
       );
       if (exactMatch) {

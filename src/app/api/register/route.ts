@@ -101,6 +101,7 @@ export async function POST(req: NextRequest) {
       config.UserConfig.Users.push({
         username,
         role: 'user',
+        groupId: config.UserConfig.defaultGroupId,
       });
       await db.saveAdminConfig(config);
 

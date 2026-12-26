@@ -2,8 +2,10 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { ApiSite, getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
+import { sourcesForUser } from '@/lib/source-access';
 import { SearchResult } from '@/lib/types';
 
 export const runtime = 'edge';
@@ -44,6 +46,7 @@ async function refreshRecordAndFavorites() {
   }
 
   try {
+    const config = await getConfig();
     const users = await db.getAllUsers();
     if (process.env.USERNAME && !users.includes(process.env.USERNAME)) {
       users.push(process.env.USERNAME);
@@ -53,15 +56,16 @@ async function refreshRecordAndFavorites() {
 
     // 获取详情 Promise（带缓存和错误处理）
     const getDetail = async (
-      source: string,
+      apiSite: ApiSite,
       id: string,
       fallbackTitle: string
     ): Promise<SearchResult | null> => {
+      const source = apiSite.key;
       const key = `${source}+${id}`;
       let promise = detailCache.get(key);
       if (!promise) {
         promise = fetchVideoDetail({
-          source,
+          apiSite,
           id,
           fallbackTitle: fallbackTitle.trim(),
         })
@@ -80,6 +84,10 @@ async function refreshRecordAndFavorites() {
     };
 
     for (const user of users) {
+      const sites = new Map(
+        sourcesForUser(config, user).map((s) => [s.key, s])
+      );
+      if (!sites.size) continue;
       console.log(`开始处理用户: ${user}`);
 
       // 播放记录
@@ -96,7 +104,9 @@ async function refreshRecordAndFavorites() {
               continue;
             }
 
-            const detail = await getDetail(source, id, record.title);
+            const site = sites.get(source);
+            if (!site) continue;
+            const detail = await getDetail(site, id, record.title);
             if (!detail) {
               console.warn(`跳过无法获取详情的播放记录: ${key}`);
               continue;
@@ -147,7 +157,9 @@ async function refreshRecordAndFavorites() {
               continue;
             }
 
-            const favDetail = await getDetail(source, id, fav.title);
+            const site = sites.get(source);
+            if (!site) continue;
+            const favDetail = await getDetail(site, id, fav.title);
             if (!favDetail) {
               console.warn(`跳过无法获取详情的收藏: ${key}`);
               continue;

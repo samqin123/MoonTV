@@ -85,4 +85,19 @@ describe('视频源订阅管理', () => {
     expect((await send({ ...body, sites: {} })).status).toBe(400);
     expect(write).not.toHaveBeenCalled();
   });
+
+  it('移除源或同 KEY 订阅地址变更时撤销原授权', async () => {
+    await send(body);
+    config.UserConfig.Groups = [
+      { id: 'g', name: '测试组', sourceKeys: ['own', 'foo'] },
+    ];
+    await send({
+      ...body,
+      previous: config.SourceSubscription?.updatedAt,
+      sites: { foo: { name: '新源', api: 'https://new.example/api' } },
+    });
+    expect(config.UserConfig.Groups[0].sourceKeys).toEqual(['own']);
+    await send({ action: 'delete', key: 'own' });
+    expect(config.UserConfig.Groups[0].sourceKeys).toEqual([]);
+  });
 });

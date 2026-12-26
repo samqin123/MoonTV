@@ -38,6 +38,7 @@ import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 
 import PageLayout from '@/components/PageLayout';
 import SourceSubscription from '@/components/SourceSubscription';
+import UserGroups, { AssignedGroup, GroupSelect } from '@/components/UserGroups';
 
 // 统一弹窗方法（必须在首次使用前定义）
 const showError = (message: string) =>
@@ -125,6 +126,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
     enableRegistration: false,
   });
   const [showAddUserForm, setShowAddUserForm] = useState(false);
+  const [newGroupId, setNewGroupId] = useState<string>();
   const [showChangePasswordForm, setShowChangePasswordForm] = useState(false);
   const [newUser, setNewUser] = useState({
     username: '',
@@ -200,7 +202,9 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
 
   const handleAddUser = async () => {
     if (!newUser.username || !newUser.password) return;
-    await handleUserAction('add', newUser.username, newUser.password);
+    if (!(await handleUserAction('add', newUser.username, newUser.password)))
+      return;
+    setNewGroupId(undefined);
     setNewUser({ username: '', password: '' });
     setShowAddUserForm(false);
   };
@@ -257,6 +261,9 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           targetUsername,
+          ...(action === 'add' && newGroupId !== undefined
+            ? { groupId: newGroupId || null }
+            : {}),
           ...(targetPassword ? { targetPassword } : {}),
           action,
         }),
@@ -269,6 +276,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
 
       // 成功后刷新配置（无需整页刷新）
       await refreshConfig();
+      return true;
     } catch (err) {
       showError(err instanceof Error ? err.message : '操作失败');
     }
@@ -350,6 +358,8 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
         </div>
       </div>
 
+      <UserGroups config={config} refreshConfig={refreshConfig} />
+
       {/* 用户列表 */}
       <div>
         <div className='flex items-center justify-between mb-3'>
@@ -359,6 +369,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
           <button
             onClick={() => {
               setShowAddUserForm(!showAddUserForm);
+              setNewGroupId(undefined);
               if (showChangePasswordForm) {
                 setShowChangePasswordForm(false);
                 setChangePasswordUser({ username: '', password: '' });
@@ -373,7 +384,7 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
         {/* 添加用户表单 */}
         {showAddUserForm && (
           <div className='mb-4 p-4 bg-gray-50 dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700'>
-            <div className='flex flex-col sm:flex-row gap-4 sm:gap-3'>
+            <div className='flex flex-col sm:flex-row sm:flex-wrap gap-4 sm:gap-3'>
               <input
                 type='text'
                 placeholder='用户名'
@@ -391,6 +402,12 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                   setNewUser((prev) => ({ ...prev, password: e.target.value }))
                 }
                 className='flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+              />
+              <GroupSelect
+                config={config}
+                value={newGroupId ?? config.UserConfig.defaultGroupId}
+                label='新增用户的用户组'
+                onSelect={setNewGroupId}
               />
               <button
                 onClick={handleAddUser}
@@ -466,6 +483,9 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                 >
                   角色
                 </th>
+                <th scope='col' className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400'>
+                  用户组
+                </th>
                 <th
                   scope='col'
                   className='px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider'
@@ -538,6 +558,13 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
                               ? '管理员'
                               : '普通用户'}
                           </span>
+                        </td>
+                        <td className='px-6 py-4 whitespace-nowrap'>
+                          <AssignedGroup
+                            user={user}
+                            config={config}
+                            refreshConfig={refreshConfig}
+                          />
                         </td>
                         <td className='px-6 py-4 whitespace-nowrap'>
                           <span
@@ -1749,7 +1776,7 @@ function AdminPageClient() {
   const handleResetConfig = async () => {
     const { isConfirmed } = await Swal.fire({
       title: '确认重置配置',
-      text: '此操作将重置用户封禁和管理员设置、清除自定义视频源和订阅，并恢复默认站点配置，是否继续？',
+      text: '此操作将清除用户组和视频源限制，重置用户封禁和管理员设置、清除自定义视频源和订阅，并恢复默认站点配置，是否继续？',
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: '确认',

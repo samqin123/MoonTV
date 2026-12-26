@@ -2,6 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import type { AdminConfig } from '@/lib/admin.types';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { getStorage } from '@/lib/db';
@@ -24,6 +25,24 @@ type Action = (typeof actions)[number];
 
 interface BaseBody {
   action?: Action;
+}
+
+// 删除源或订阅更换同 KEY 的 API 时，不能把旧授权转给新地址。
+function retainSourceGrants(
+  config: AdminConfig,
+  sources: AdminConfig['SourceConfig']
+) {
+  const previous = new Map(config.SourceConfig.map((s) => [s.key, s.api]));
+  const retained = new Set(
+    sources.filter((s) => previous.get(s.key) === s.api).map((s) => s.key)
+  );
+  return {
+    ...config.UserConfig,
+    Groups: config.UserConfig.Groups?.map((group) => ({
+      ...group,
+      sourceKeys: group.sourceKeys.filter((key) => retained.has(key)),
+    })),
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -108,9 +127,14 @@ export async function POST(request: NextRequest) {
             );
           }
         }
+        updated.UserConfig = retainSourceGrants(
+          adminConfig,
+          updated.SourceConfig
+        );
         await storage.setAdminConfig(updated);
         // Docker 模式会复用内存中的配置，写入成功后再更新。
         adminConfig.SourceConfig = updated.SourceConfig;
+        adminConfig.UserConfig = updated.UserConfig;
         adminConfig.SourceSubscription = updated.SourceSubscription;
         return NextResponse.json({ ok: true });
       }
@@ -168,8 +192,16 @@ export async function POST(request: NextRequest) {
         if (entry.from !== 'custom') {
           return NextResponse.json({ error: '该源不可删除' }, { status: 400 });
         }
-        adminConfig.SourceConfig.splice(idx, 1);
-        break;
+        const sources = adminConfig.SourceConfig.filter((s) => s.key !== key);
+        const users = retainSourceGrants(adminConfig, sources);
+        await storage.setAdminConfig({
+          ...adminConfig,
+          SourceConfig: sources,
+          UserConfig: users,
+        });
+        adminConfig.SourceConfig = sources;
+        adminConfig.UserConfig = users;
+        return NextResponse.json({ ok: true });
       }
       case 'sort': {
         const { order } = body as { order?: string[] };

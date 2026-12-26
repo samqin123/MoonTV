@@ -1,3 +1,9 @@
+export interface UserGroup {
+  id: string;
+  name: string;
+  sourceKeys: string[];
+}
+
 export interface AdminConfig {
   SiteConfig: {
     SiteName: string;
@@ -10,10 +16,13 @@ export interface AdminConfig {
   };
   UserConfig: {
     AllowRegister: boolean;
+    Groups?: UserGroup[];
+    defaultGroupId?: string;
     Users: {
       username: string;
       role: 'user' | 'admin' | 'owner';
       banned?: boolean;
+      groupId?: string;
     }[];
   };
   SourceSubscription?: {

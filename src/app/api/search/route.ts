@@ -1,32 +1,28 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
-import { getCacheTime, getConfig } from '@/lib/config';
+import { getConfig } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
+import { requestSources, sourceHeaders } from '@/lib/source-access';
 import { yellowWords } from '@/lib/yellow';
 
 export const runtime = 'edge';
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const query = searchParams.get('q');
 
   if (!query) {
-    const cacheTime = await getCacheTime();
     return NextResponse.json(
       { results: [] },
       {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        },
+        headers: sourceHeaders,
       }
     );
   }
 
   try {
     const config = await getConfig();
-    const apiSites = config.SourceConfig.filter((site) => !site.disabled);
+    const apiSites = requestSources(config, request);
     let failedSources = 0;
     const searchPromises = apiSites.map((site) =>
       searchFromApi(site, query, () => {
@@ -37,7 +33,7 @@ export async function GET(request: Request) {
     if (apiSites.length > 0 && failedSources === apiSites.length) {
       return NextResponse.json(
         { error: '所有资源源请求失败', results: [], failedSources },
-        { status: 502 }
+        { status: 502, headers: sourceHeaders }
       );
     }
     let flattenedResults = results.flat();
@@ -47,21 +43,17 @@ export async function GET(request: Request) {
         return !yellowWords.some((word: string) => typeName.includes(word));
       });
     }
-    const cacheTime = await getCacheTime();
 
     return NextResponse.json(
       { results: flattenedResults, failedSources },
       {
-        headers: failedSources
-          ? { 'Cache-Control': 'no-store' }
-          : {
-              'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-              'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-              'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-            },
+        headers: sourceHeaders,
       }
     );
   } catch (error) {
-    return NextResponse.json({ error: '搜索失败' }, { status: 500 });
+    return NextResponse.json(
+      { error: '搜索失败' },
+      { status: 500, headers: sourceHeaders }
+    );
   }
 }

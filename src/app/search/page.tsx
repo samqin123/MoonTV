@@ -141,7 +141,7 @@ function SearchPageClient() {
       setIsLoading(true);
       const response = await fetch(
         `/api/search?q=${encodeURIComponent(query)}`,
-        { signal }
+        { signal, cache: 'no-store' }
       );
       if (!response.ok) throw new Error('搜索失败');
       const data = await response.json();

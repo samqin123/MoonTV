@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
       const userEntry = adminConfig.UserConfig.Users.find(
         (u) => u.username === username
       );
-      if (!userEntry || userEntry.role !== 'admin') {
+      if (!userEntry || userEntry.banned || userEntry.role !== 'admin') {
         return NextResponse.json({ error: '权限不足' }, { status: 401 });
       }
       operatorRole = 'admin';
@@ -116,6 +116,18 @@ export async function POST(request: NextRequest) {
     } else {
       switch (action) {
         case 'add': {
+          const groupId =
+            body.groupId === undefined
+              ? adminConfig.UserConfig.defaultGroupId
+              : body.groupId;
+          if (
+            groupId != null &&
+            !adminConfig.UserConfig.Groups?.some((g) => g.id === groupId)
+          )
+            return NextResponse.json(
+              { error: '用户组不存在' },
+              { status: 400 }
+            );
           if (targetEntry) {
             return NextResponse.json({ error: '用户已存在' }, { status: 400 });
           }
@@ -136,6 +148,7 @@ export async function POST(request: NextRequest) {
           adminConfig.UserConfig.Users.push({
             username: targetUsername!,
             role: 'user',
+            groupId: groupId ?? undefined,
           });
           targetEntry =
             adminConfig.UserConfig.Users[
@@ -200,6 +213,7 @@ export async function POST(request: NextRequest) {
             );
           }
           targetEntry.role = 'admin';
+          delete targetEntry.groupId;
           break;
         }
         case 'cancelAdmin': {
