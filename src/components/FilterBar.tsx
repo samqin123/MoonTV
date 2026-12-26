@@ -21,7 +21,10 @@ function FilterMenu({ field }: { field: FilterField }) {
     ...field.options,
   ];
   const wide = field.label === '片名' || field.label === '视频源';
-  const layout = wide
+  const period = field.label === '年代';
+  const layout = period
+    ? 'w-[31rem] grid-cols-3 sm:grid-cols-5'
+    : wide
     ? 'w-[36rem] grid-cols-2 sm:grid-cols-3'
     : options.length <= 4
     ? 'w-[16rem] grid-cols-2'
@@ -56,13 +59,17 @@ function FilterMenu({ field }: { field: FilterField }) {
           <ListboxOption
             key={value}
             value={value}
-            className={`flex min-h-10 min-w-0 cursor-pointer select-none items-center rounded-lg border px-2 py-1.5 transition-colors data-[focus]:ring-1 data-[focus]:ring-inset data-[focus]:ring-green-500/50 sm:px-2.5 ${
+            className={`flex min-h-10 min-w-0 cursor-pointer select-none items-center rounded-lg border py-1.5 transition-colors data-[focus]:ring-1 data-[focus]:ring-inset data-[focus]:ring-green-500/50 ${
+              period
+                ? 'justify-center whitespace-nowrap px-1 tabular-nums'
+                : 'break-all px-2 sm:px-2.5'
+            } ${
               field.value === value
                 ? 'border-green-500/70 bg-green-500/10 font-medium text-green-700 dark:text-green-400'
                 : 'border-transparent hover:bg-gray-500/10 data-[focus]:bg-gray-500/10 dark:hover:bg-white/10'
             }`}
           >
-            <span className='break-all'>{label}</span>
+            <span>{label}</span>
           </ListboxOption>
         ))}
       </ListboxOptions>
