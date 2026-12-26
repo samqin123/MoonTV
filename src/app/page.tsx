@@ -28,8 +28,17 @@ function HomeClient() {
   const [hotMovies, setHotMovies] = useState<DoubanItem[]>([]);
   const [hotTvShows, setHotTvShows] = useState<DoubanItem[]>([]);
   const [hotVarietyShows, setHotVarietyShows] = useState<DoubanItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const { announcement } = useSite();
+  const [loading, setLoading] = useState({
+    movies: true,
+    tv: true,
+    shows: true,
+  });
+  const { announcement: siteAnnouncement } = useSite();
+  // Hide the legacy default notice even if it is still stored in site settings.
+  const announcement =
+    siteAnnouncement === '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。'
+      ? ''
+      : siteAnnouncement;
 
   const [showAnnouncement, setShowAnnouncement] = useState(false);
 
@@ -60,40 +69,40 @@ function HomeClient() {
   const [favoriteItems, setFavoriteItems] = useState<FavoriteItem[]>([]);
 
   useEffect(() => {
-    const fetchDoubanData = async () => {
+    let active = true;
+    const loadSection = async (
+      section: 'movies' | 'tv' | 'shows',
+      params: Parameters<typeof getDoubanCategories>[0],
+      update: (items: DoubanItem[]) => void
+    ) => {
       try {
-        setLoading(true);
-
-        // 并行获取热门电影、热门剧集和热门综艺
-        const [moviesData, tvShowsData, varietyShowsData] = await Promise.all([
-          getDoubanCategories({
-            kind: 'movie',
-            category: '热门',
-            type: '全部',
-          }),
-          getDoubanCategories({ kind: 'tv', category: 'tv', type: 'tv' }),
-          getDoubanCategories({ kind: 'tv', category: 'show', type: 'show' }),
-        ]);
-
-        if (moviesData.code === 200) {
-          setHotMovies(moviesData.list);
-        }
-
-        if (tvShowsData.code === 200) {
-          setHotTvShows(tvShowsData.list);
-        }
-
-        if (varietyShowsData.code === 200) {
-          setHotVarietyShows(varietyShowsData.list);
-        }
+        const data = await getDoubanCategories(params);
+        if (active && data.code === 200) update(data.list);
       } catch (error) {
-        console.error('获取豆瓣数据失败:', error);
+        console.warn(`获取分类失败: ${section}`, error);
       } finally {
-        setLoading(false);
+        if (active)
+          setLoading((previous) => ({ ...previous, [section]: false }));
       }
     };
-
-    fetchDoubanData();
+    void loadSection(
+      'movies',
+      { kind: 'movie', category: '热门', type: '全部' },
+      setHotMovies
+    );
+    void loadSection(
+      'tv',
+      { kind: 'tv', category: 'tv', type: 'tv' },
+      setHotTvShows
+    );
+    void loadSection(
+      'shows',
+      { kind: 'tv', category: 'show', type: 'show' },
+      setHotVarietyShows
+    );
+    return () => {
+      active = false;
+    };
   }, []);
 
   // 处理收藏数据更新的函数
@@ -228,7 +237,7 @@ function HomeClient() {
                   </Link>
                 </div>
                 <ScrollableRow>
-                  {loading
+                  {loading.movies
                     ? // 加载状态显示灰色占位数据
                       Array.from({ length: 8 }).map((_, index) => (
                         <div
@@ -276,7 +285,7 @@ function HomeClient() {
                   </Link>
                 </div>
                 <ScrollableRow>
-                  {loading
+                  {loading.tv
                     ? // 加载状态显示灰色占位数据
                       Array.from({ length: 8 }).map((_, index) => (
                         <div
@@ -323,7 +332,7 @@ function HomeClient() {
                   </Link>
                 </div>
                 <ScrollableRow>
-                  {loading
+                  {loading.shows
                     ? // 加载状态显示灰色占位数据
                       Array.from({ length: 8 }).map((_, index) => (
                         <div

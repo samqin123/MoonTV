@@ -17,7 +17,8 @@ interface ApiSearchItem {
 
 export async function searchFromApi(
   apiSite: ApiSite,
-  query: string
+  query: string,
+  onFailure?: () => void
 ): Promise<SearchResult[]> {
   try {
     const apiBaseUrl = apiSite.api;
@@ -37,16 +38,16 @@ export async function searchFromApi(
     clearTimeout(timeoutId);
 
     if (!response.ok) {
+      onFailure?.();
       return [];
     }
 
     const data = await response.json();
-    if (
-      !data ||
-      !data.list ||
-      !Array.isArray(data.list) ||
-      data.list.length === 0
-    ) {
+    if (!data || !Array.isArray(data.list)) {
+      onFailure?.();
+      return [];
+    }
+    if (data.list.length === 0) {
       return [];
     }
     // 处理第一页结果
@@ -183,6 +184,7 @@ export async function searchFromApi(
 
     return results;
   } catch (error) {
+    onFailure?.();
     return [];
   }
 }

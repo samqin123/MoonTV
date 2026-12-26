@@ -16,12 +16,16 @@ export interface AdminConfig {
       banned?: boolean;
     }[];
   };
+  SourceSubscription?: {
+    url: string;
+    updatedAt: string;
+  };
   SourceConfig: {
     key: string;
     name: string;
     api: string;
     detail?: string;
-    from: 'config' | 'custom';
+    from: 'config' | 'custom' | 'subscription';
     disabled?: boolean;
   }[];
   CustomCategories: {

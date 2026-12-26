@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
+import { getTmdbCategoryFallback } from '@/lib/tmdb-categories';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 
 interface DoubanCategoryApiResponse {
@@ -125,6 +126,18 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
+    const fallback = await getTmdbCategoryFallback(
+      kind,
+      category,
+      type,
+      pageStart,
+      pageLimit
+    );
+    if (fallback) {
+      return NextResponse.json(fallback, {
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
     return NextResponse.json(
       { error: '获取豆瓣数据失败', details: (error as Error).message },
       { status: 500 }

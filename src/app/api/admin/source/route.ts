@@ -5,12 +5,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { getStorage } from '@/lib/db';
+import { mergeSubscription, subscriptionUrl } from '@/lib/source-subscription';
 import { IStorage } from '@/lib/types';
 
 export const runtime = 'edge';
 
 // 支持的操作类型
-type Action = 'add' | 'disable' | 'enable' | 'delete' | 'sort';
+const actions = [
+  'add',
+  'disable',
+  'enable',
+  'delete',
+  'sort',
+  'subscribe',
+  'unsubscribe',
+] as const;
+type Action = (typeof actions)[number];
 
 interface BaseBody {
   action?: Action;
@@ -38,8 +48,7 @@ export async function POST(request: NextRequest) {
     const username = authInfo.username;
 
     // 基础校验
-    const ACTIONS: Action[] = ['add', 'disable', 'enable', 'delete', 'sort'];
-    if (!username || !action || !ACTIONS.includes(action)) {
+    if (!username || !action || !actions.includes(action)) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
     }
 
@@ -52,12 +61,59 @@ export async function POST(request: NextRequest) {
       const userEntry = adminConfig.UserConfig.Users.find(
         (u) => u.username === username
       );
-      if (!userEntry || userEntry.role !== 'admin') {
+      if (!userEntry || userEntry.banned || userEntry.role !== 'admin') {
         return NextResponse.json({ error: '权限不足' }, { status: 401 });
       }
     }
 
     switch (action) {
+      case 'subscribe':
+      case 'unsubscribe': {
+        if (
+          !request.headers.get('content-type')?.startsWith('application/json')
+        ) {
+          return NextResponse.json(
+            { error: '请使用 JSON 提交订阅' },
+            { status: 415 }
+          );
+        }
+        if (
+          body.previous !== (adminConfig.SourceSubscription?.updatedAt ?? null)
+        ) {
+          return NextResponse.json(
+            { error: '订阅已变更，请刷新页面后重试' },
+            { status: 409 }
+          );
+        }
+        const updated = { ...adminConfig };
+        if (action === 'unsubscribe') {
+          delete updated.SourceSubscription;
+          updated.SourceConfig = adminConfig.SourceConfig.filter(
+            (s) => s.from !== 'subscription'
+          );
+        } else {
+          try {
+            updated.SourceSubscription = {
+              url: subscriptionUrl(body.url),
+              updatedAt: new Date().toISOString(),
+            };
+            updated.SourceConfig = mergeSubscription(
+              adminConfig.SourceConfig,
+              body.sites
+            ).sources;
+          } catch (error) {
+            return NextResponse.json(
+              { error: (error as Error).message },
+              { status: 400 }
+            );
+          }
+        }
+        await storage.setAdminConfig(updated);
+        // Docker 模式会复用内存中的配置，写入成功后再更新。
+        adminConfig.SourceConfig = updated.SourceConfig;
+        adminConfig.SourceSubscription = updated.SourceSubscription;
+        return NextResponse.json({ ok: true });
+      }
       case 'add': {
         const { key, name, api, detail } = body as {
           key?: string;
@@ -109,7 +165,7 @@ export async function POST(request: NextRequest) {
         if (idx === -1)
           return NextResponse.json({ error: '源不存在' }, { status: 404 });
         const entry = adminConfig.SourceConfig[idx];
-        if (entry.from === 'config') {
+        if (entry.from !== 'custom') {
           return NextResponse.json({ error: '该源不可删除' }, { status: 400 });
         }
         adminConfig.SourceConfig.splice(idx, 1);
