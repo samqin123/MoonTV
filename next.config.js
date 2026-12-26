@@ -10,6 +10,28 @@ const nextConfig = {
 
   reactStrictMode: true,
   swcMinify: true,
+  poweredByHeader: false,
+
+  // 基础安全响应头（Cloudflare Pages 构建时也会生成对应的 _headers）
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          {
+            key: 'Referrer-Policy',
+            value: 'strict-origin-when-cross-origin',
+          },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(), microphone=(), geolocation=()',
+          },
+        ],
+      },
+    ];
+  },
 
   // Uncoment to add domain whitelist
   images: {
