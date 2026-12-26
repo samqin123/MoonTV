@@ -116,7 +116,7 @@ async function initConfig() {
         // 检查现有源是否在 fileConfig.api_site 中，如果不在则标记为 custom
         const apiSiteKeys = new Set(apiSiteEntries.map(([key]) => key));
         adminConfig.SourceConfig.forEach((source) => {
-          if (!apiSiteKeys.has(source.key)) {
+          if (!apiSiteKeys.has(source.key) && source.from !== 'subscription') {
             source.from = 'custom';
           }
         });
@@ -336,7 +336,7 @@ export async function getConfig(): Promise<AdminConfig> {
     // 检查现有源是否在 fileConfig.api_site 中，如果不在则标记为 custom
     const apiSiteKeys = new Set(apiSiteEntries.map(([key]) => key));
     sourceConfigMap.forEach((source) => {
-      if (!apiSiteKeys.has(source.key)) {
+      if (!apiSiteKeys.has(source.key) && source.from !== 'subscription') {
         source.from = 'custom';
       }
     });
@@ -471,6 +471,7 @@ export async function resetConfig() {
   cachedConfig.SiteConfig = adminConfig.SiteConfig;
   cachedConfig.UserConfig = adminConfig.UserConfig;
   cachedConfig.SourceConfig = adminConfig.SourceConfig;
+  delete cachedConfig.SourceSubscription;
   cachedConfig.CustomCategories = adminConfig.CustomCategories;
 }
 

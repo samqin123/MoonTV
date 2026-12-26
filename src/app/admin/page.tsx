@@ -37,6 +37,7 @@ import { AdminConfig, AdminConfigResult } from '@/lib/admin.types';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 
 import PageLayout from '@/components/PageLayout';
+import SourceSubscription from '@/components/SourceSubscription';
 
 // 统一弹窗方法（必须在首次使用前定义）
 const showError = (message: string) =>
@@ -63,14 +64,7 @@ interface SiteConfig {
 }
 
 // 视频源数据类型
-interface DataSource {
-  name: string;
-  key: string;
-  api: string;
-  detail?: string;
-  disabled?: boolean;
-  from: 'config' | 'custom';
-}
+type DataSource = AdminConfig['SourceConfig'][number];
 
 // 自定义分类数据类型
 interface CustomCategory {
@@ -784,6 +778,11 @@ const VideoSourceConfig = ({
         </td>
         <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100'>
           {source.name}
+          {source.from === 'subscription' && (
+            <span className='ml-2 rounded bg-green-100 px-1.5 py-0.5 text-xs text-green-800 dark:bg-green-900 dark:text-green-200'>
+              订阅
+            </span>
+          )}
         </td>
         <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100'>
           {source.key}
@@ -822,7 +821,7 @@ const VideoSourceConfig = ({
           >
             {!source.disabled ? '禁用' : '启用'}
           </button>
-          {source.from !== 'config' && (
+          {source.from === 'custom' && (
             <button
               onClick={() => handleDelete(source.key)}
               className='inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700/40 dark:hover:bg-gray-700/60 dark:text-gray-200 transition-colors'
@@ -845,6 +844,12 @@ const VideoSourceConfig = ({
 
   return (
     <div className='space-y-6'>
+      <SourceSubscription
+        key={config.SourceSubscription?.updatedAt ?? 'none'}
+        config={config}
+        save={callSourceApi}
+        orderChanged={orderChanged}
+      />
       {/* 添加视频源表单 */}
       <div className='flex items-center justify-between'>
         <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
@@ -1744,7 +1749,7 @@ function AdminPageClient() {
   const handleResetConfig = async () => {
     const { isConfirmed } = await Swal.fire({
       title: '确认重置配置',
-      text: '此操作将重置用户封禁和管理员设置、自定义视频源，站点配置将重置为默认值，是否继续？',
+      text: '此操作将重置用户封禁和管理员设置、清除自定义视频源和订阅，并恢复默认站点配置，是否继续？',
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: '确认',
