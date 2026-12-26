@@ -2,11 +2,13 @@
 /* eslint-disable @typescript-eslint/no-var-requires */
 const nextConfig = {
   output: 'standalone',
+  // 允许通过环境变量指定构建输出目录（本地验证构建时避免清理默认 .next）
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   eslint: {
     dirs: ['src'],
   },
 
-  reactStrictMode: false,
+  reactStrictMode: true,
   swcMinify: true,
 
   // Uncoment to add domain whitelist
@@ -64,11 +66,6 @@ const nextConfig = {
   },
 };
 
-const withPWA = require('next-pwa')({
-  dest: 'public',
-  disable: process.env.NODE_ENV === 'development',
-  register: true,
-  skipWaiting: true,
-});
-
-module.exports = withPWA(nextConfig);
+// 已移除 next-pwa：Service Worker 缓存与当前部署形态（Cloudflare Pages）冲突，
+// 且容易导致移动端缓存旧的失败图片/资源响应
+module.exports = nextConfig;

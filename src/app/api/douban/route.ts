@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
+import { withCache } from '@/lib/memoryCache';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 
 interface DoubanApiResponse {
@@ -91,25 +92,31 @@ export async function GET(request: Request) {
   const target = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${tag}&sort=recommend&page_limit=${pageSize}&page_start=${pageStart}`;
 
   try {
-    // 调用豆瓣 API
-    const doubanData = await fetchDoubanData(target);
-
-    // 转换数据格式
-    const list: DoubanItem[] = doubanData.subjects.map((item) => ({
-      id: item.id,
-      title: item.title,
-      poster: item.cover,
-      rate: item.rate,
-      year: '',
-    }));
-
-    const response: DoubanResult = {
-      code: 200,
-      message: '获取成功',
-      list: list,
-    };
-
     const cacheTime = await getCacheTime();
+    const response: DoubanResult = await withCache(
+      `douban:list:${type}:${tag}:${pageSize}:${pageStart}`,
+      cacheTime,
+      async () => {
+        // 调用豆瓣 API
+        const doubanData = await fetchDoubanData(target);
+
+        // 转换数据格式
+        const list: DoubanItem[] = doubanData.subjects.map((item) => ({
+          id: item.id,
+          title: item.title,
+          poster: item.cover,
+          rate: item.rate,
+          year: '',
+        }));
+
+        return {
+          code: 200,
+          message: '获取成功',
+          list,
+        };
+      }
+    );
+
     return NextResponse.json(response, {
       headers: {
         'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,

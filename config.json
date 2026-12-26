@@ -1,5 +1,8 @@
 {
   "cache_time": 7200,
+  "site_config": {
+    "image_proxy": "/api/image-proxy?url="
+  },
   "api_site": {
     "dyttzy": {
       "api": "http://caiji.dyttzyapi.com/api.php/provide/vod",

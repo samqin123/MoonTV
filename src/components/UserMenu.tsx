@@ -88,10 +88,11 @@ export const UserMenu: React.FC = () => {
       const savedEnableImageProxy = localStorage.getItem('enableImageProxy');
       const defaultImageProxy =
         (window as any).RUNTIME_CONFIG?.IMAGE_PROXY || '';
+      // 默认直连，仅用户显式开启时才强制走代理
       if (savedEnableImageProxy !== null) {
         setEnableImageProxy(JSON.parse(savedEnableImageProxy));
-      } else if (defaultImageProxy) {
-        setEnableImageProxy(true);
+      } else {
+        setEnableImageProxy(false);
       }
 
       const savedImageProxyUrl = localStorage.getItem('imageProxyUrl');
@@ -269,7 +270,8 @@ export const UserMenu: React.FC = () => {
     setEnableOptimization(true);
     setDoubanProxyUrl(defaultDoubanProxy);
     setEnableDoubanProxy(!!defaultDoubanProxy);
-    setEnableImageProxy(!!defaultImageProxy);
+    // 图片代理默认关闭：直连优先，失败时自动降级到该前缀
+    setEnableImageProxy(false);
     setImageProxyUrl(defaultImageProxy);
 
     if (typeof window !== 'undefined') {
@@ -280,10 +282,7 @@ export const UserMenu: React.FC = () => {
         'enableDoubanProxy',
         JSON.stringify(!!defaultDoubanProxy)
       );
-      localStorage.setItem(
-        'enableImageProxy',
-        JSON.stringify(!!defaultImageProxy)
-      );
+      localStorage.setItem('enableImageProxy', JSON.stringify(false));
       localStorage.setItem('imageProxyUrl', defaultImageProxy);
     }
   };
@@ -574,7 +573,7 @@ export const UserMenu: React.FC = () => {
                 启用图片代理
               </h4>
               <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                启用后，所有图片加载将通过代理服务器
+                关闭时默认直连，加载失败自动降级到内置图片代理；开启后所有图片直接走代理
               </p>
             </div>
             <label className='flex items-center cursor-pointer'>

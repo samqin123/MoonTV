@@ -2,8 +2,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAuthInfoFromCookie } from '@/lib/auth';
-import { resetConfig } from '@/lib/config';
+import { getVerifiedAuthInfo } from '@/lib/auth';
+import { invalidateConfigCache, resetConfig } from '@/lib/config';
 
 export const runtime = 'edge';
 
@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const authInfo = getAuthInfoFromCookie(request);
+  const authInfo = await getVerifiedAuthInfo(request);
   if (!authInfo || !authInfo.username) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -30,6 +30,7 @@ export async function GET(request: NextRequest) {
 
   try {
     await resetConfig();
+    invalidateConfigCache();
 
     return NextResponse.json(
       { ok: true },
