@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getConfig } from '@/lib/config';
+import { ApiSite, getConfig } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
+import type { SearchEvent } from '@/lib/search-stream';
 import { requestSources, sourceHeaders } from '@/lib/source-access';
 import { yellowWords } from '@/lib/yellow';
 
@@ -23,26 +24,88 @@ export async function GET(request: NextRequest) {
   try {
     const config = await getConfig();
     const apiSites = requestSources(config, request);
-    let failedSources = 0;
-    const searchPromises = apiSites.map((site) =>
-      searchFromApi(site, query, () => {
-        failedSources += 1;
-      })
+    const mode = searchParams.get('stream');
+    const stream =
+      mode === '1' ||
+      (mode === 'auto' && config.SiteConfig.FluidSearch !== false);
+    const searchSite = async (site: ApiSite, signal: AbortSignal) => {
+      let failed = false;
+      const results = await searchFromApi(
+        site,
+        query,
+        () => {
+          failed = true;
+        },
+        { signal, maxPages: config.SiteConfig.SearchDownstreamMaxPage }
+      ).catch(() => {
+        failed = true;
+        return [];
+      });
+      return {
+        failed,
+        results: config.SiteConfig.DisableYellowFilter
+          ? results
+          : results.filter(
+              (result) =>
+                !yellowWords.some((word) => result.type_name?.includes(word))
+            ),
+      };
+    };
+
+    if (stream) {
+      const encoder = new TextEncoder();
+      const pending = new AbortController();
+      let cancelled = false;
+      const abort = () => pending.abort();
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (event: SearchEvent) => {
+            if (!pending.signal.aborted)
+              controller.enqueue(
+                encoder.encode('data: ' + JSON.stringify(event) + '\n\n')
+              );
+          };
+          if (request.signal.aborted) abort();
+          request.signal.addEventListener('abort', abort, { once: true });
+          try {
+            send({ type: 'start', total: apiSites.length });
+            await Promise.all(
+              apiSites.map(async (site, index) => {
+                const batch = await searchSite(site, pending.signal);
+                send({ type: 'source', index, ...batch });
+              })
+            );
+            send({ type: 'complete' });
+          } finally {
+            request.signal.removeEventListener('abort', abort);
+            if (!cancelled) controller.close();
+          }
+        },
+        cancel() {
+          cancelled = true;
+          abort();
+        },
+      });
+      return new Response(body, {
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'private, no-store, no-transform',
+          'X-Accel-Buffering': 'no',
+        },
+      });
+    }
+
+    const batches = await Promise.all(
+      apiSites.map((site) => searchSite(site, request.signal))
     );
-    const results = await Promise.all(searchPromises);
+    const failedSources = batches.filter((batch) => batch.failed).length;
     if (apiSites.length > 0 && failedSources === apiSites.length) {
       return NextResponse.json(
         { error: '所有资源源请求失败', results: [], failedSources },
         { status: 502, headers: sourceHeaders }
       );
     }
-    let flattenedResults = results.flat();
-    if (!config.SiteConfig.DisableYellowFilter) {
-      flattenedResults = flattenedResults.filter((result) => {
-        const typeName = result.type_name || '';
-        return !yellowWords.some((word: string) => typeName.includes(word));
-      });
-    }
+    const flattenedResults = batches.flatMap((batch) => batch.results);
 
     return NextResponse.json(
       { results: flattenedResults, failedSources },

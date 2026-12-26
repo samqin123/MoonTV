@@ -9,6 +9,7 @@ export interface AdminConfig {
     SiteName: string;
     Announcement: string;
     SearchDownstreamMaxPage: number;
+    FluidSearch?: boolean;
     SiteInterfaceCacheTime: number;
     ImageProxy: string;
     DoubanProxy: string;

@@ -18,6 +18,7 @@ import {
   groupSearch,
   searchChoices,
 } from '@/lib/search-filters';
+import { readSearchStream, SearchProgress } from '@/lib/search-stream';
 import { SearchResult } from '@/lib/types';
 import { yellowWords } from '@/lib/yellow';
 
@@ -35,6 +36,8 @@ function SearchPageClient() {
   const searchParams = useSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [progress, setProgress] = useState<SearchProgress | null>(null);
+  const [searchError, setSearchError] = useState('');
   const [showResults, setShowResults] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
 
@@ -125,9 +128,11 @@ function SearchPageClient() {
     setSearchQuery(submittedQuery);
     setShowResults(Boolean(submittedQuery));
     setFilters(defaultSearchFilters);
+    setSearchResults([]);
+    setProgress(null);
+    setSearchError('');
     if (!submittedQuery) {
       setIsLoading(false);
-      setSearchResults([]);
       return;
     }
     const controller = new AbortController();
@@ -137,40 +142,62 @@ function SearchPageClient() {
   }, [submittedQuery, refresh]);
 
   const fetchSearchResults = async (query: string, signal: AbortSignal) => {
+    let received = false;
+    const show = (items: SearchResult[]) => {
+      const results = (window as any).RUNTIME_CONFIG?.DISABLE_YELLOW_FILTER
+        ? items
+        : items.filter(
+            (result) =>
+              !yellowWords.some((word) => result.type_name?.includes(word))
+          );
+      received = results.length > 0;
+      setSearchResults(results);
+    };
     try {
       setIsLoading(true);
+      const url = '/api/search?q=' + encodeURIComponent(query);
+      const saved = localStorage.getItem('fluidSearch');
+      const mode = saved === 'true' ? '1' : 'auto';
+      const stream =
+        saved !== 'false' &&
+        typeof ReadableStream !== 'undefined' &&
+        typeof TextDecoder !== 'undefined';
+      const options = { signal, cache: 'no-store' as const };
       const response = await fetch(
-        `/api/search?q=${encodeURIComponent(query)}`,
-        { signal, cache: 'no-store' }
+        stream ? url + '&stream=' + mode : url,
+        options
       );
       if (!response.ok) throw new Error('搜索失败');
+      if (
+        response.body &&
+        response.headers.get('content-type')?.includes('text/event-stream')
+      ) {
+        const { total, failed } = await readSearchStream(
+          response.body,
+          signal,
+          (results, info) => {
+            show(results);
+            setProgress(info);
+          }
+        );
+        if (!signal.aborted && total > 0 && failed === total)
+          setSearchError('所有视频源暂时无法访问，请稍后重试');
+        return;
+      }
       const data = await response.json();
       if (signal.aborted) return;
       if (data.failedSources > 0) {
         window.dispatchEvent(
           new CustomEvent('globalError', {
-            detail: { message: '部分资源源暂时无法访问，结果可能不完整' },
+            detail: { message: '部分视频源暂时无法访问，结果可能不完整' },
           })
         );
       }
-      let results = data.results;
-      if (
-        typeof window !== 'undefined' &&
-        !(window as any).RUNTIME_CONFIG?.DISABLE_YELLOW_FILTER
-      ) {
-        results = results.filter((result: SearchResult) => {
-          const typeName = result.type_name || '';
-          return !yellowWords.some((word: string) => typeName.includes(word));
-        });
-      }
-      setSearchResults(results);
+      show(data.results);
     } catch (error) {
       if (signal.aborted) return;
-      setSearchResults([]);
-      window.dispatchEvent(
-        new CustomEvent('globalError', {
-          detail: { message: '搜索失败，请稍后重试' },
-        })
+      setSearchError(
+        received ? '连接中断，已保留收到的结果' : '搜索失败，请稍后重试'
       );
     } finally {
       if (!signal.aborted) setIsLoading(false);
@@ -222,7 +249,7 @@ function SearchPageClient() {
 
         {/* 搜索结果或搜索历史 */}
         <div className='max-w-[95%] mx-auto mt-12 overflow-visible'>
-          {isLoading ? (
+          {isLoading && !progress ? (
             <div className='flex justify-center items-center h-40'>
               <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-green-500'></div>
             </div>
@@ -258,6 +285,45 @@ function SearchPageClient() {
                   </div>
                 </label>
               </div>
+              {progress && !searchError && (
+                <div
+                  role='status'
+                  className='mb-4 text-sm text-gray-500 dark:text-gray-400'
+                >
+                  {progress.total === 0 ? (
+                    '当前账号暂无可用视频源'
+                  ) : (
+                    <>
+                      {isLoading ? '正在搜索' : '搜索完成'} ·{' '}
+                      {progress.completed}/{progress.total} 个视频源
+                      {progress.failed > 0 &&
+                        '，' + progress.failed + ' 个暂时无法访问'}
+                    </>
+                  )}
+                  {isLoading && progress.total > 0 && (
+                    <progress
+                      aria-label='搜索进度'
+                      className='mt-2 block h-1 w-full accent-green-500'
+                      value={progress.completed}
+                      max={progress.total}
+                    />
+                  )}
+                </div>
+              )}
+              {searchError && (
+                <div
+                  role='alert'
+                  className='mb-4 text-sm text-amber-700 dark:text-amber-400'
+                >
+                  {searchError}
+                  <button
+                    className='ml-3 text-green-600 dark:text-green-400'
+                    onClick={() => setRefresh((n) => n + 1)}
+                  >
+                    重试
+                  </button>
+                </div>
+              )}
               {searchResults.length > 0 && (
                 <div className='mb-6'>
                   <FilterBar
@@ -345,13 +411,16 @@ function SearchPageClient() {
                         />
                       </div>
                     ))}
-                {resultCount === 0 && (
-                  <div className='col-span-full text-center text-gray-500 py-8 dark:text-gray-400'>
-                    {searchResults.length
-                      ? '没有符合筛选条件的结果，请调整条件或重置筛选'
-                      : '未找到相关结果'}
-                  </div>
-                )}
+                {!isLoading &&
+                  !searchError &&
+                  progress?.total !== 0 &&
+                  resultCount === 0 && (
+                    <div className='col-span-full text-center text-gray-500 py-8 dark:text-gray-400'>
+                      {searchResults.length
+                        ? '没有符合筛选条件的结果，请调整条件或重置筛选'
+                        : '未找到相关结果'}
+                    </div>
+                  )}
               </div>
             </section>
           ) : searchHistory.length > 0 ? (

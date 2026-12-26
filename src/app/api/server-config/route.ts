@@ -12,7 +12,8 @@ export async function GET(request: NextRequest) {
   const config = await getConfig();
   const result = {
     SiteName: config.SiteConfig.SiteName,
+    FluidSearch: config.SiteConfig.FluidSearch ?? true,
     StorageType: process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage',
   };
-  return NextResponse.json(result);
+  return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
 }

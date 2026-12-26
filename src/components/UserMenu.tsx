@@ -26,6 +26,28 @@ export const UserMenu: React.FC = () => {
 
   // 设置相关状态
   const [defaultAggregateSearch, setDefaultAggregateSearch] = useState(true);
+  const [fluidSearch, setFluidSearch] = useState<boolean | null>(null);
+  const [siteFluidSearch, setSiteFluidSearch] = useState(true);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const saved = localStorage.getItem('fluidSearch');
+    setFluidSearch(saved === null ? null : saved === 'true');
+    const controller = new AbortController();
+    fetch('/api/server-config', { cache: 'no-store', signal: controller.signal })
+      .then((response) => response.json())
+      .then((data) => {
+        if (!controller.signal.aborted) setSiteFluidSearch(data.FluidSearch !== false);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [isSettingsOpen]);
+
+  const changeFluidSearch = (value: boolean | null) => {
+    setFluidSearch(value);
+    if (value === null) localStorage.removeItem('fluidSearch');
+    else localStorage.setItem('fluidSearch', String(value));
+  };
   const [doubanProxyUrl, setDoubanProxyUrl] = useState('');
   const [imageProxyUrl, setImageProxyUrl] = useState('');
   const [enableOptimization, setEnableOptimization] = useState(true);
@@ -261,6 +283,7 @@ export const UserMenu: React.FC = () => {
   };
 
   const handleResetSettings = () => {
+    changeFluidSearch(null);
     const defaultImageProxy = (window as any).RUNTIME_CONFIG?.IMAGE_PROXY || '';
     const defaultDoubanProxy =
       (window as any).RUNTIME_CONFIG?.DOUBAN_PROXY || '';
@@ -465,6 +488,29 @@ export const UserMenu: React.FC = () => {
 
         {/* 设置项 */}
         <div className='space-y-6'>
+          <div className='flex items-center justify-between gap-4'>
+            <div>
+              <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>流式搜索输出</h4>
+              <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                按视频源逐批显示结果，关闭后等待全部完成再显示。
+              </p>
+              {fluidSearch === null ? (
+                <span className='text-xs text-gray-500 dark:text-gray-400'>跟随站点设置</span>
+              ) : (
+                <button className='text-xs text-green-600 dark:text-green-400' onClick={() => changeFluidSearch(null)}>
+                  恢复跟随站点
+                </button>
+              )}
+            </div>
+            <label className='relative shrink-0 cursor-pointer'>
+              <input type='checkbox' aria-label='流式搜索输出' className='sr-only peer'
+                checked={fluidSearch ?? siteFluidSearch}
+                onChange={(e) => changeFluidSearch(e.target.checked)} />
+              <div className='h-6 w-11 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 peer-focus-visible:ring-2 peer-focus-visible:ring-green-500' />
+              <div className='absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform peer-checked:translate-x-5' />
+            </label>
+          </div>
+
           {/* 默认聚合搜索结果 */}
           <div className='flex items-center justify-between'>
             <div>

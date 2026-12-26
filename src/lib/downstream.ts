@@ -15,10 +15,30 @@ interface ApiSearchItem {
   type_name?: string;
 }
 
+async function fetchSearchPage(url: string, signal?: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) throw new Error('搜索已取消');
+  signal?.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, 8000);
+  try {
+    const response = await fetch(url, {
+      headers: API_CONFIG.search.headers,
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error('视频源请求失败');
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
 export async function searchFromApi(
   apiSite: ApiSite,
   query: string,
-  onFailure?: () => void
+  onFailure?: () => void,
+  options?: { signal: AbortSignal; maxPages: number }
 ): Promise<SearchResult[]> {
   try {
     const apiBaseUrl = apiSite.api;
@@ -26,23 +46,7 @@ export async function searchFromApi(
       apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
     const apiName = apiSite.name;
 
-    // 添加超时处理
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-
-    const response = await fetch(apiUrl, {
-      headers: API_CONFIG.search.headers,
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      onFailure?.();
-      return [];
-    }
-
-    const data = await response.json();
+    const data = await fetchSearchPage(apiUrl, options?.signal);
     if (!data || !Array.isArray(data.list)) {
       onFailure?.();
       return [];
@@ -91,8 +95,9 @@ export async function searchFromApi(
       };
     });
 
-    const config = await getConfig();
-    const MAX_SEARCH_PAGES: number = config.SiteConfig.SearchDownstreamMaxPage;
+    const MAX_SEARCH_PAGES =
+      options?.maxPages ??
+      (await getConfig()).SiteConfig.SearchDownstreamMaxPage;
 
     // 获取总页数
     const pageCount = data.pagecount || 1;
@@ -112,22 +117,7 @@ export async function searchFromApi(
 
         const pagePromise = (async () => {
           try {
-            const pageController = new AbortController();
-            const pageTimeoutId = setTimeout(
-              () => pageController.abort(),
-              8000
-            );
-
-            const pageResponse = await fetch(pageUrl, {
-              headers: API_CONFIG.search.headers,
-              signal: pageController.signal,
-            });
-
-            clearTimeout(pageTimeoutId);
-
-            if (!pageResponse.ok) return [];
-
-            const pageData = await pageResponse.json();
+            const pageData = await fetchSearchPage(pageUrl, options?.signal);
 
             if (!pageData || !pageData.list || !Array.isArray(pageData.list))
               return [];

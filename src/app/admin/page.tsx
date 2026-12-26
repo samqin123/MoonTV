@@ -62,6 +62,7 @@ interface SiteConfig {
   ImageProxy: string;
   DoubanProxy: string;
   DisableYellowFilter: boolean;
+  FluidSearch: boolean;
 }
 
 // 视频源数据类型
@@ -1390,6 +1391,7 @@ const SiteConfigComponent = ({ config }: { config: AdminConfig | null }) => {
     ImageProxy: '',
     DoubanProxy: '',
     DisableYellowFilter: false,
+    FluidSearch: true,
   });
   // 保存状态
   const [saving, setSaving] = useState(false);
@@ -1409,6 +1411,7 @@ const SiteConfigComponent = ({ config }: { config: AdminConfig | null }) => {
         ImageProxy: config.SiteConfig.ImageProxy || '',
         DoubanProxy: config.SiteConfig.DoubanProxy || '',
         DisableYellowFilter: config.SiteConfig.DisableYellowFilter || false,
+        FluidSearch: config.SiteConfig.FluidSearch ?? true,
       });
     }
   }, [config]);
@@ -1520,6 +1523,25 @@ const SiteConfigComponent = ({ config }: { config: AdminConfig | null }) => {
           }`}
         />
       </div>
+
+      <label className='flex cursor-pointer items-center justify-between gap-4'>
+        <span className='text-sm font-medium text-gray-700 dark:text-gray-300'>
+          启用流式搜索
+          <span className='mt-1 block text-xs font-normal text-gray-500 dark:text-gray-400'>
+            默认按视频源逐批显示搜索结果。用户可在个人设置中单独调整。
+          </span>
+        </span>
+        <input
+          type='checkbox'
+          className='sr-only peer'
+          checked={siteSettings.FluidSearch}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            setSiteSettings((prev) => ({ ...prev, FluidSearch: checked }));
+          }}
+        />
+        <span className='relative h-6 w-11 shrink-0 rounded-full bg-gray-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-green-500 peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-green-500' />
+      </label>
 
       {/* 搜索接口可拉取最大页数 */}
       <div>

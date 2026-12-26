@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useSearchParams } from 'next/navigation';
+import { ReadableStream as NodeStream } from 'stream/web';
+import { TextDecoder as Decoder, TextEncoder as Encoder } from 'util';
 
 import { getDoubanCategories, getFilteredCatalog } from '@/lib/douban.client';
 
@@ -50,12 +52,15 @@ const params = useSearchParams as jest.Mock;
 const select = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const originalFetch = global.fetch;
+Object.assign(globalThis, { ReadableStream: NodeStream, TextDecoder: Decoder });
 afterEach(() => {
   global.fetch = originalFetch;
+  localStorage.removeItem('fluidSearch');
   jest.clearAllMocks();
 });
 
 it('筛选后聚合卡片按选择的源播放，切换模式保留条件，重置后恢复列表', async () => {
+  localStorage.setItem('fluidSearch', 'false');
   params.mockReturnValue(new URLSearchParams({ q: '春' }));
   const item = {
     id: '1',
@@ -84,6 +89,60 @@ it('筛选后聚合卡片按选择的源播放，切换模式保留条件，重�
   fireEvent.click(screen.getByText('重置筛选'));
   expect(screen.getAllByText('春天', { selector: 'span' })).toHaveLength(2);
   expect(global.fetch).toHaveBeenCalledTimes(1);
+  expect(global.fetch).toHaveBeenCalledWith(
+    '/api/search?q=' + encodeURIComponent('春'),
+    expect.anything()
+  );
+});
+
+it('流式结果未完成时可以查看和筛选，后续批次保留筛选条件', async () => {
+  params.mockReturnValue(new URLSearchParams({ q: 'spring' }));
+  const encoder = new Encoder();
+  let send: (value: object) => void = () => undefined;
+  const item = {
+    id: '1',
+    title: '春天',
+    source: 'a',
+    source_name: '甲',
+    year: '2024',
+    episodes: ['url'],
+  };
+  const body = new ReadableStream({
+    start(controller) {
+      send = (data) =>
+        controller.enqueue(
+          encoder.encode('data: ' + JSON.stringify(data) + '\n\n')
+        );
+      send({ type: 'start', total: 2 });
+      send({ type: 'source', index: 1, results: [item] });
+    },
+  });
+  global.fetch = jest
+    .fn()
+    .mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'text/event-stream' },
+      body,
+    });
+  render(<SearchPage />);
+  await screen.findByText('春天-auto');
+  expect(global.fetch).toHaveBeenCalledWith(
+    '/api/search?q=spring&stream=auto',
+    expect.anything()
+  );
+  expect(screen.getByText(/1\/2 个视频源/)).toBeTruthy();
+  select('视频源', 'a');
+  send({
+    type: 'source',
+    index: 0,
+    results: [{ ...item, source: 'b', source_name: '乙', title: '春雨' }],
+  });
+  send({ type: 'complete' });
+  await screen.findByText(/2\/2 个视频源/);
+  expect(screen.getByText('春天-a')).toBeTruthy();
+  expect(screen.queryByText('春雨-auto')).toBeNull();
+  fireEvent.click(screen.getByText('重置筛选'));
+  expect(screen.getByText('春雨-auto')).toBeTruthy();
 });
 
 it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果', async () => {
