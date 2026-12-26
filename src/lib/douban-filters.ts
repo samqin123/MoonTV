@@ -37,9 +37,7 @@ export const platforms =
   '腾讯视频 爱奇艺 优酷 芒果TV 湖南卫视 Netflix HBO BBC NHK CBS NBC tvN'.split(
     ' '
   );
-const year = new Date().getFullYear();
-export const periods = [
-  ...Array.from({ length: year - 2018 }, (_, i) => String(year - i)),
+const decades = [
   '2020年代',
   '2010年代',
   '2000年代',
@@ -49,6 +47,15 @@ export const periods = [
   '60年代',
   '更早',
 ];
+
+export function getPeriods(): string[] {
+  // Cloudflare 在模块初始化时可能返回 1970 年。渲染和请求校验时统一按北京时间计算。
+  const year = new Date(Date.now() + 8 * 60 * 60 * 1000).getUTCFullYear();
+  return [
+    ...Array.from({ length: year - 2018 }, (_, i) => String(year - i)),
+    ...decades,
+  ];
+}
 
 export function recommendationUrl(
   type: RecommendationType,
@@ -68,7 +75,7 @@ export function recommendationUrl(
     limit > 100 ||
     (genre && !genres[type].includes(genre)) ||
     (region && !regions.includes(region)) ||
-    (year && !periods.includes(year)) ||
+    (year && !getPeriods().includes(year)) ||
     (platform && (movie || !platforms.includes(platform))) ||
     !['', 'U', 'R', 'S'].includes(sort)
   ) {

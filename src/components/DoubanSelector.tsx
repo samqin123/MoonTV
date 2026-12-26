@@ -6,7 +6,7 @@ import {
   CatalogFilters,
   emptyFilters,
   genres,
-  periods,
+  getPeriods,
   platforms,
   regions,
 } from '@/lib/douban-filters';
@@ -146,7 +146,7 @@ export default function DoubanSelector({
             fields={[
               field('genre', '类型', genres[filterType]),
               field('region', '地区', regions),
-              field('year', '年代', periods),
+              field('year', '年代', getPeriods()),
               ...(movie ? [] : [field('platform', '平台', platforms)]),
               {
                 label: '排序',

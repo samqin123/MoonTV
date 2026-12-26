@@ -4,6 +4,41 @@ import {
   recommendationUrl,
 } from './douban-filters';
 
+it('边缘服务启动时没有真实时间，收到请求后仍能筛选单年和年代', () => {
+  jest.useFakeTimers();
+  try {
+    jest.setSystemTime(0);
+    jest.isolateModules(() => {
+      const filters =
+        jest.requireActual<typeof import('./douban-filters')>(
+          './douban-filters'
+        );
+      jest.setSystemTime(new Date('2026-06-01T00:00:00Z'));
+      const query = (year: string) =>
+        new URL(
+          filters.recommendationUrl(
+            'tv',
+            { ...emptyFilters, year, sort: 'U' },
+            0,
+            25
+          )
+        ).searchParams;
+      for (let year = 2019; year <= 2026; year++) {
+        const params = query(String(year));
+        expect(params.get('tags')).toBe('电视剧,' + year);
+        expect(params.get('sort')).toBe('U');
+      }
+      expect(query('2010年代').get('tags')).toBe('电视剧,2010年代');
+      expect(() => query('2018')).toThrow('无效的筛选条件');
+      expect(() => query('2027')).toThrow('无效的筛选条件');
+      jest.setSystemTime(new Date('2026-12-31T16:00:00Z'));
+      expect(query('2027').get('tags')).toBe('电视剧,2027');
+    });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('组合筛选条件使用豆瓣标签、排序和分页参数', () => {
   const url = new URL(
     recommendationUrl(

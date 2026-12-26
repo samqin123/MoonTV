@@ -113,6 +113,8 @@ it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果'
   );
   fireEvent.click(screen.getByText('全部剧集'));
   await waitFor(() => expect(advanced).toHaveBeenCalledTimes(1));
+  select('年代', '2019');
+  select('排序', 'U');
   select('平台', 'Netflix');
   select('类型', '剧情');
   await screen.findByText('新结果');
@@ -123,7 +125,12 @@ it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果'
   expect(screen.getByText('新结果')).toBeTruthy();
   expect(advanced).toHaveBeenLastCalledWith(
     'tv',
-    expect.objectContaining({ platform: 'Netflix', genre: '剧情' }),
+    expect.objectContaining({
+      platform: 'Netflix',
+      genre: '剧情',
+      year: '2019',
+      sort: 'U',
+    }),
     25,
     25
   );
@@ -131,7 +138,7 @@ it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果'
   await screen.findByText('不限条件');
   expect(advanced).toHaveBeenLastCalledWith(
     'tv',
-    expect.objectContaining({ platform: '', genre: '' }),
+    expect.objectContaining({ platform: '', genre: '', year: '', sort: '' }),
     0,
     25
   );
