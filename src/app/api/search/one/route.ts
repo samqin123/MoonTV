@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { getCacheTime, getConfig } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
+import { withCache } from '@/lib/memoryCache';
 import { yellowWords } from '@/lib/yellow';
 
 export const runtime = 'edge';
@@ -42,15 +43,22 @@ export async function GET(request: Request) {
       );
     }
 
-    const results = await searchFromApi(targetSite, query);
-    let result = results.filter((r) => r.title === query);
-    if (!config.SiteConfig.DisableYellowFilter) {
-      result = result.filter((result) => {
-        const typeName = result.type_name || '';
-        return !yellowWords.some((word: string) => typeName.includes(word));
-      });
-    }
     const cacheTime = await getCacheTime();
+    const result = await withCache(
+      `search:one:${resourceId}:${query}`,
+      cacheTime,
+      async () => {
+        const results = await searchFromApi(targetSite, query);
+        let filtered = results.filter((r) => r.title === query);
+        if (!config.SiteConfig.DisableYellowFilter) {
+          filtered = filtered.filter((result) => {
+            const typeName = result.type_name || '';
+            return !yellowWords.some((word: string) => typeName.includes(word));
+          });
+        }
+        return filtered;
+      }
+    );
 
     if (result.length === 0) {
       return NextResponse.json(
