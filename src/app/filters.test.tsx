@@ -49,8 +49,20 @@ jest.mock('@/lib/db.client', () => ({
 }));
 
 const params = useSearchParams as jest.Mock;
-const select = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const select = async (label: string, name: string) => {
+  fireEvent.pointerDown(screen.getByLabelText(label), { button: 0 });
+  fireEvent.click(await screen.findByRole('option', { name }));
+};
+Object.assign(globalThis, {
+  PointerEvent: MouseEvent,
+  ResizeObserver: class {
+    observe = jest.fn();
+    unobserve = jest.fn();
+    disconnect = jest.fn();
+  },
+});
+HTMLElement.prototype.scrollIntoView = jest.fn();
+HTMLElement.prototype.getAnimations = () => [];
 const originalFetch = global.fetch;
 Object.assign(globalThis, { ReadableStream: NodeStream, TextDecoder: Decoder });
 afterEach(() => {
@@ -80,11 +92,11 @@ it('筛选后聚合卡片按选择的源播放，切换模式保留条件，重�
     .mockResolvedValue({ ok: true, json: async () => ({ results }) });
   render(<SearchPage />);
   await screen.findByText('春天-auto');
-  select('视频源', 'b');
+  await select('视频源', '乙');
   expect(screen.getByText('春天-b')).toBeTruthy();
   fireEvent.click(screen.getByRole('checkbox'));
   expect(screen.getAllByText('春天', { selector: 'span' })).toHaveLength(1);
-  select('年份', '2023');
+  await select('年份', '2023');
   expect(screen.getByText(/没有符合筛选条件/)).toBeTruthy();
   fireEvent.click(screen.getByText('重置筛选'));
   expect(screen.getAllByText('春天', { selector: 'span' })).toHaveLength(2);
@@ -117,13 +129,11 @@ it('流式结果未完成时可以查看和筛选，后续批次保留筛选条�
       send({ type: 'source', index: 1, results: [item] });
     },
   });
-  global.fetch = jest
-    .fn()
-    .mockResolvedValue({
-      ok: true,
-      headers: { get: () => 'text/event-stream' },
-      body,
-    });
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    headers: { get: () => 'text/event-stream' },
+    body,
+  });
   render(<SearchPage />);
   await screen.findByText('春天-auto');
   expect(global.fetch).toHaveBeenCalledWith(
@@ -131,7 +141,7 @@ it('流式结果未完成时可以查看和筛选，后续批次保留筛选条�
     expect.anything()
   );
   expect(screen.getByText(/1\/2 个视频源/)).toBeTruthy();
-  select('视频源', 'a');
+  await select('视频源', '甲');
   send({
     type: 'source',
     index: 0,
@@ -162,9 +172,11 @@ it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果'
           resolveOld = resolve;
         })
     )
-    .mockResolvedValueOnce(data('新结果', true))
-    .mockResolvedValueOnce(data('下一页'))
-    .mockResolvedValueOnce(data('不限条件'));
+    .mockImplementation(async (_type, filters, start) => {
+      if (start) return data('下一页');
+      if (!filters.year) return data('不限条件');
+      return filters.genre ? data('新结果', true) : data('筛选中');
+    });
   render(<DoubanPage />);
   await screen.findByText('热门剧集');
   expect(getDoubanCategories).toHaveBeenCalledWith(
@@ -172,11 +184,17 @@ it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果'
   );
   fireEvent.click(screen.getByText('全部剧集'));
   await waitFor(() => expect(advanced).toHaveBeenCalledTimes(1));
-  select('年代', '2019');
-  select('排序', 'U');
-  select('平台', 'Netflix');
-  select('类型', '剧情');
+  await select('年代', '2019');
+  await select('排序', '近期热度');
+  await select('平台', 'Netflix');
+  await select('类型', '剧情');
   await screen.findByText('新结果');
+  const region = screen.getByLabelText('地区');
+  fireEvent.keyDown(region, { key: 'ArrowDown' });
+  const menu = await screen.findByRole('listbox');
+  expect(region.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.keyDown(menu, { key: 'Escape' });
+  expect(region.getAttribute('aria-expanded')).toBe('false');
   resolveOld(data('过时结果'));
   fireEvent.click(screen.getByText('加载更多'));
   await screen.findByText('下一页');
@@ -262,8 +280,8 @@ it('动漫默认展示本地当天日历，支持切换星期、番剧和剧场�
   await screen.findByText(day === 1 ? '每日动画7' : '每日动画1');
   expect(screen.queryByText('加载更多')).toBeNull();
   fireEvent.click(screen.getByText('番剧'));
-  select('类型', '奇幻');
-  select('平台', 'Netflix');
+  await select('类型', '奇幻');
+  await select('平台', 'Netflix');
   await screen.findByText('番剧结果');
   expect(advanced).toHaveBeenLastCalledWith(
     'anime',

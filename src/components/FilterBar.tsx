@@ -1,3 +1,9 @@
+import {
+  Listbox,
+  ListboxButton,
+  ListboxOption,
+  ListboxOptions,
+} from '@headlessui/react';
 import { ChevronDown, RotateCcw } from 'lucide-react';
 
 interface FilterField {
@@ -6,6 +12,62 @@ interface FilterField {
   value: string;
   options: { value: string; label: string }[];
   select: (value: string) => void;
+}
+
+function FilterMenu({ field }: { field: FilterField }) {
+  const selected = field.options.find((item) => item.value === field.value);
+  const options = [
+    { value: '', label: field.label === '排序' ? field.placeholder : '全部' },
+    ...field.options,
+  ];
+  const wide = field.label === '片名' || field.label === '视频源';
+  const layout = wide
+    ? 'w-[36rem] grid-cols-2 sm:grid-cols-3'
+    : options.length <= 4
+    ? 'w-[16rem] grid-cols-2'
+    : 'w-[29rem] grid-cols-3 sm:grid-cols-5';
+
+  return (
+    <Listbox value={field.value} onChange={field.select}>
+      <ListboxButton
+        aria-label={
+          selected ? field.label + '，' + selected.label : field.label
+        }
+        className={`group inline-flex min-h-10 min-w-0 max-w-[12rem] items-center justify-center gap-1 rounded-lg px-2 text-sm transition-colors hover:bg-gray-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500 aria-expanded:text-green-700 dark:aria-expanded:text-green-400 sm:px-3 ${
+          selected
+            ? 'font-medium text-green-700 dark:text-green-400'
+            : 'text-gray-600 dark:text-gray-300'
+        }`}
+      >
+        <span className='truncate'>{selected?.label ?? field.label}</span>
+        <ChevronDown
+          aria-hidden='true'
+          size={14}
+          className='shrink-0 transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none'
+        />
+      </ListboxButton>
+      <ListboxOptions
+        anchor={{ to: 'bottom start', gap: 4, padding: 12 }}
+        modal={false}
+        transition
+        className={`${layout} z-[550] grid max-h-[55vh] max-w-[calc(100vw-24px)] gap-1.5 overflow-y-auto overscroll-contain rounded-[14px] border border-gray-200/80 bg-white/95 p-3 text-sm text-gray-700 shadow-xl shadow-black/15 backdrop-blur-xl transition duration-150 ease-out focus:outline-none data-[closed]:-translate-y-1 data-[closed]:opacity-0 motion-reduce:transition-none dark:border-gray-600/50 dark:bg-gray-800/90 dark:text-gray-200`}
+      >
+        {options.map(({ value, label }) => (
+          <ListboxOption
+            key={value}
+            value={value}
+            className={`flex min-h-10 min-w-0 cursor-pointer select-none items-center rounded-lg border px-2 py-1.5 transition-colors data-[focus]:ring-1 data-[focus]:ring-inset data-[focus]:ring-green-500/50 sm:px-2.5 ${
+              field.value === value
+                ? 'border-green-500/70 bg-green-500/10 font-medium text-green-700 dark:text-green-400'
+                : 'border-transparent hover:bg-gray-500/10 data-[focus]:bg-gray-500/10 dark:hover:bg-white/10'
+            }`}
+          >
+            <span className='break-all'>{label}</span>
+          </ListboxOption>
+        ))}
+      </ListboxOptions>
+    </Listbox>
+  );
 }
 
 export default function FilterBar({
@@ -18,41 +80,18 @@ export default function FilterBar({
   const active = fields.some((field) => field.value);
   return (
     <div
-      className='grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center'
+      className='flex min-w-0 flex-wrap items-center gap-1 sm:gap-x-3'
       role='group'
       aria-label='筛选条件'
     >
       {fields.map((field) => (
-        <div key={field.label} className='relative min-w-0 sm:max-w-[14rem]'>
-          <select
-            aria-label={field.label}
-            value={field.value}
-            onChange={(event) => field.select(event.target.value)}
-            className={`h-10 w-full appearance-none truncate rounded-xl border bg-none pl-3 pr-9 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-green-500 sm:min-w-[7.5rem] ${
-              field.value
-                ? 'border-green-500/50 bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-300'
-                : 'border-gray-200 bg-white/80 text-gray-700 hover:border-green-400 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'
-            }`}
-          >
-            <option value=''>{field.placeholder}</option>
-            {field.options.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            aria-hidden='true'
-            size={15}
-            className='pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400'
-          />
-        </div>
+        <FilterMenu key={field.label} field={field} />
       ))}
       <button
         type='button'
         onClick={reset}
         disabled={!active}
-        className='inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-medium text-green-700 hover:bg-green-500/10 disabled:text-gray-400 disabled:hover:bg-transparent dark:text-green-400 dark:disabled:text-gray-500 last:odd:col-span-2'
+        className='inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-medium text-green-700 hover:bg-green-500/10 disabled:text-gray-400 disabled:hover:bg-transparent dark:text-green-400 dark:disabled:text-gray-500'
       >
         <RotateCcw size={14} aria-hidden='true' />
         重置筛选
