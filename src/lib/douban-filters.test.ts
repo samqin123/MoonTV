@@ -64,6 +64,23 @@ it('组合筛选条件使用豆瓣标签、排序和分页参数', () => {
   expect(url.searchParams.get('count')).toBe('25');
 });
 
+it('全部电影综合排序使用电影标签翻页，指定筛选和其他排序保留原标签', () => {
+  const query = (filters: Partial<typeof emptyFilters> = {}, start = 0) =>
+    new URL(
+      recommendationUrl('movie', { ...emptyFilters, ...filters }, start, 25)
+    ).searchParams;
+  const first = query();
+  expect(first.get('tags')).toBe('电影');
+  expect(first.has('sort')).toBe(false);
+  const next = query({}, 25);
+  expect(next.get('tags')).toBe('电影');
+  expect(next.get('start')).toBe('25');
+  expect(query({ year: '2024' }).get('tags')).toBe('2024');
+  expect(query({ region: '日本' }).get('tags')).toBe('日本');
+  expect(query({ genre: '剧情' }).get('tags')).toBe('剧情');
+  expect(query({ sort: 'U' }).get('tags')).toBe('');
+});
+
 it('区分电影和综艺，不接受未知类型、平台或越界分页', () => {
   const show = new URL(recommendationUrl('show', emptyFilters, 0, 25));
   expect(show.searchParams.get('tags')).toBe('综艺');

@@ -88,6 +88,9 @@ export function recommendationUrl(
     形式: format || undefined,
     地区: region || undefined,
   };
+  const tags = [category || format, animation && genre, region, year, platform]
+    .filter(Boolean)
+    .join(',');
   const params = new URLSearchParams({
     refresh: '0',
     start: String(start),
@@ -95,9 +98,8 @@ export function recommendationUrl(
     selected_categories: JSON.stringify(selected),
     uncollect: 'false',
     score_range: '0,10',
-    tags: [category || format, animation && genre, region, year, platform]
-      .filter(Boolean)
-      .join(','),
+    // 综合排序下空标签会返回含片单的短推荐流，指定“电影”才能获取完整分页列表。
+    tags: type === 'movie' && !sort && !tags ? '电影' : tags,
   });
   if (sort) params.set('sort', sort);
   return (

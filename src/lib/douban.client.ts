@@ -90,10 +90,12 @@ export async function getFilteredCatalog(
   const params = new URLSearchParams({
     mode: 'filter',
     type,
-    ...filters,
     start: String(start),
     limit: String(limit),
   });
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) params.set(key, value);
+  }
   const response = await fetch('/api/douban/categories?' + params);
   if (!response.ok) throw new Error('豆瓣筛选请求失败');
   return response.json();
