@@ -102,6 +102,15 @@ function DoubanPageClient({ type }: { type: Catalog | 'custom' }) {
       }
       if (primary === '全部')
         return getFilteredCatalog(type, filters, start, pageSize);
+      // 豆瓣最近热门接口没有独立的韩国综艺分类，改用地区筛选和近期热度排序。
+      if (type === 'show' && secondary === '韩国') {
+        return getFilteredCatalog(
+          'show',
+          { ...emptyFilters, region: '韩国', sort: 'U' },
+          start,
+          pageSize
+        );
+      }
       return getDoubanCategories({
         kind: type === 'movie' ? 'movie' : 'tv',
         category: type === 'movie' ? primary : type,

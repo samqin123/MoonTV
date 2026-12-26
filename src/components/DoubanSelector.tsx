@@ -50,6 +50,7 @@ const quickChoices = {
     ['全部', 'show'],
     ['国内', 'show_domestic'],
     ['国外', 'show_foreign'],
+    ['韩国', '韩国'],
   ],
 };
 

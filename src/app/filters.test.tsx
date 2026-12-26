@@ -204,6 +204,40 @@ it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果'
   expect(screen.queryByText('下一页')).toBeNull();
 });
 
+it('热门综艺按韩国地区和近期热度翻页，切回国外恢复原分类', async () => {
+  params.mockReturnValue(new URLSearchParams({ type: 'show' }));
+  const advanced = getFilteredCatalog as jest.Mock;
+  advanced
+    .mockResolvedValueOnce({
+      code: 200,
+      list: [{ id: '1', title: '韩国综艺' }],
+      hasMore: true,
+    })
+    .mockResolvedValueOnce({ code: 200, list: [], hasMore: false });
+  (getDoubanCategories as jest.Mock).mockResolvedValueOnce({
+    code: 200,
+    list: [{ id: '2', title: '国外综艺' }],
+  });
+  render(<DoubanPage />);
+  fireEvent.click(screen.getByText('韩国'));
+  await screen.findByText('韩国综艺');
+  const hot = expect.objectContaining({ region: '韩国', sort: 'U' });
+  expect(advanced).toHaveBeenCalledWith('show', hot, 0, 25);
+  fireEvent.click(screen.getByText('加载更多'));
+  await screen.findByText('已加载全部内容');
+  expect(advanced).toHaveBeenLastCalledWith('show', hot, 25, 25);
+  fireEvent.click(screen.getByText('国外'));
+  await screen.findByText('国外综艺');
+  expect(getDoubanCategories).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      category: 'show',
+      type: 'show_foreign',
+      pageStart: 0,
+    })
+  );
+  expect(screen.queryByText('韩国综艺')).toBeNull();
+});
+
 it('动漫默认展示本地当天日历，支持切换星期、番剧和剧场版', async () => {
   params.mockReturnValue(new URLSearchParams({ type: 'anime' }));
   const week = Object.fromEntries(
