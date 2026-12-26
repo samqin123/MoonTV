@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
+import {
+  RecommendationFeed,
+  recommendationResult,
+  RecommendationType,
+  recommendationUrl,
+} from '@/lib/douban-filters';
 import { getTmdbCategoryFallback } from '@/lib/tmdb-categories';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 
@@ -20,9 +26,9 @@ interface DoubanCategoryApiResponse {
   }>;
 }
 
-async function fetchDoubanData(
+async function fetchDoubanData<T = DoubanCategoryApiResponse>(
   url: string
-): Promise<DoubanCategoryApiResponse> {
+): Promise<T> {
   // 添加超时控制
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
@@ -42,16 +48,14 @@ async function fetchDoubanData(
   try {
     // 尝试直接访问豆瓣API
     const response = await fetch(url, fetchOptions);
-    clearTimeout(timeoutId);
 
     if (!response.ok) {
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
 
     return await response.json();
-  } catch (error) {
+  } finally {
     clearTimeout(timeoutId);
-    throw error;
   }
 }
 
@@ -64,8 +68,41 @@ export async function GET(request: Request) {
   const kind = searchParams.get('kind') || 'movie';
   const category = searchParams.get('category');
   const type = searchParams.get('type');
-  const pageLimit = parseInt(searchParams.get('limit') || '20');
-  const pageStart = parseInt(searchParams.get('start') || '0');
+  const pageLimit = Number(searchParams.get('limit') || '20');
+  const pageStart = Number(searchParams.get('start') || '0');
+
+  if (searchParams.get('mode') === 'filter') {
+    let url: string;
+    try {
+      url = recommendationUrl(
+        type as RecommendationType,
+        {
+          genre: searchParams.get('genre') || '',
+          region: searchParams.get('region') || '',
+          year: searchParams.get('year') || '',
+          platform: searchParams.get('platform') || '',
+          sort: searchParams.get('sort') || '',
+        },
+        pageStart,
+        pageLimit
+      );
+    } catch {
+      return NextResponse.json({ error: '无效的筛选条件' }, { status: 400 });
+    }
+    try {
+      const feed = await fetchDoubanData<RecommendationFeed>(url);
+      const result = recommendationResult(feed, pageStart, pageLimit);
+      const ttl = await getCacheTime();
+      return NextResponse.json(result, {
+        headers: { 'Cache-Control': `public, max-age=${ttl}, s-maxage=${ttl}` },
+      });
+    } catch {
+      return NextResponse.json(
+        { error: '暂时无法加载筛选结果' },
+        { status: 502 }
+      );
+    }
+  }
 
   // 验证参数
   if (!kind || !category || !type) {
@@ -82,14 +119,14 @@ export async function GET(request: Request) {
     );
   }
 
-  if (pageLimit < 1 || pageLimit > 100) {
+  if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 100) {
     return NextResponse.json(
       { error: 'pageSize 必须在 1-100 之间' },
       { status: 400 }
     );
   }
 
-  if (pageStart < 0) {
+  if (!Number.isSafeInteger(pageStart) || pageStart < 0) {
     return NextResponse.json(
       { error: 'pageStart 不能小于 0' },
       { status: 400 }

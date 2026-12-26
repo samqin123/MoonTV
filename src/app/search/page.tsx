@@ -12,9 +12,16 @@ import {
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import {
+  defaultSearchFilters,
+  filterSearch,
+  groupSearch,
+  searchChoices,
+} from '@/lib/search-filters';
 import { SearchResult } from '@/lib/types';
 import { yellowWords } from '@/lib/yellow';
 
+import FilterBar from '@/components/FilterBar';
 import PageLayout from '@/components/PageLayout';
 import VideoCard from '@/components/VideoCard';
 
@@ -46,51 +53,20 @@ function SearchPageClient() {
     return getDefaultAggregate() ? 'agg' : 'all';
   });
 
-  // 聚合后的结果（按标题和年份分组）
-  const aggregatedResults = useMemo(() => {
-    const map = new Map<string, SearchResult[]>();
-    searchResults.forEach((item) => {
-      // 使用 title + year + type 作为键，year 必然存在，但依然兜底 'unknown'
-      const key = `${item.title.replaceAll(' ', '')}-${
-        item.year || 'unknown'
-      }-${item.episodes.length === 1 ? 'movie' : 'tv'}`;
-      const arr = map.get(key) || [];
-      arr.push(item);
-      map.set(key, arr);
-    });
-    return Array.from(map.entries()).sort((a, b) => {
-      // 优先排序：标题与搜索词完全一致的排在前面
-      const aExactMatch = a[1][0].title
-        .replaceAll(' ', '')
-        .includes(searchQuery.trim().replaceAll(' ', ''));
-      const bExactMatch = b[1][0].title
-        .replaceAll(' ', '')
-        .includes(searchQuery.trim().replaceAll(' ', ''));
-
-      if (aExactMatch && !bExactMatch) return -1;
-      if (!aExactMatch && bExactMatch) return 1;
-
-      // 年份排序
-      if (a[1][0].year === b[1][0].year) {
-        return a[0].localeCompare(b[0]);
-      } else {
-        // 处理 unknown 的情况
-        const aYear = a[1][0].year;
-        const bYear = b[1][0].year;
-
-        if (aYear === 'unknown' && bYear === 'unknown') {
-          return 0;
-        } else if (aYear === 'unknown') {
-          return 1; // a 排在后面
-        } else if (bYear === 'unknown') {
-          return -1; // b 排在后面
-        } else {
-          // 都是数字年份，按数字大小排序（大的在前面）
-          return aYear > bYear ? -1 : 1;
-        }
-      }
-    });
-  }, [searchResults]);
+  const submittedQuery = searchParams.get('q')?.trim() || '';
+  const [refresh, setRefresh] = useState(0);
+  const [filters, setFilters] = useState(defaultSearchFilters);
+  const choices = useMemo(() => searchChoices(searchResults), [searchResults]);
+  const filtered = useMemo(
+    () => filterSearch(searchResults, submittedQuery, filters),
+    [searchResults, submittedQuery, filters]
+  );
+  const aggregatedResults = useMemo(
+    () => (viewMode === 'agg' ? groupSearch(filtered) : []),
+    [viewMode, filtered]
+  );
+  const resultCount =
+    viewMode === 'agg' ? aggregatedResults.length : filtered.length;
 
   useEffect(() => {
     // 无搜索参数时聚焦搜索框
@@ -146,27 +122,30 @@ function SearchPageClient() {
   }, []);
 
   useEffect(() => {
-    // 当搜索参数变化时更新搜索状态
-    const query = searchParams.get('q');
-    if (query) {
-      setSearchQuery(query);
-      fetchSearchResults(query);
-
-      // 保存到搜索历史 (事件监听会自动更新界面)
-      addSearchHistory(query);
-    } else {
-      setShowResults(false);
+    setSearchQuery(submittedQuery);
+    setShowResults(Boolean(submittedQuery));
+    setFilters(defaultSearchFilters);
+    if (!submittedQuery) {
+      setIsLoading(false);
+      setSearchResults([]);
+      return;
     }
-  }, [searchParams]);
+    const controller = new AbortController();
+    fetchSearchResults(submittedQuery, controller.signal);
+    addSearchHistory(submittedQuery);
+    return () => controller.abort();
+  }, [submittedQuery, refresh]);
 
-  const fetchSearchResults = async (query: string) => {
+  const fetchSearchResults = async (query: string, signal: AbortSignal) => {
     try {
       setIsLoading(true);
       const response = await fetch(
-        `/api/search?q=${encodeURIComponent(query.trim())}`
+        `/api/search?q=${encodeURIComponent(query)}`,
+        { signal }
       );
       if (!response.ok) throw new Error('搜索失败');
       const data = await response.json();
+      if (signal.aborted) return;
       if (data.failedSources > 0) {
         window.dispatchEvent(
           new CustomEvent('globalError', {
@@ -184,35 +163,9 @@ function SearchPageClient() {
           return !yellowWords.some((word: string) => typeName.includes(word));
         });
       }
-      setSearchResults(
-        results.sort((a: SearchResult, b: SearchResult) => {
-          // 优先排序：标题与搜索词完全一致的排在前面
-          const aExactMatch = a.title === query.trim();
-          const bExactMatch = b.title === query.trim();
-
-          if (aExactMatch && !bExactMatch) return -1;
-          if (!aExactMatch && bExactMatch) return 1;
-
-          // 如果都匹配或都不匹配，则按原来的逻辑排序
-          if (a.year === b.year) {
-            return a.title.localeCompare(b.title);
-          } else {
-            // 处理 unknown 的情况
-            if (a.year === 'unknown' && b.year === 'unknown') {
-              return 0;
-            } else if (a.year === 'unknown') {
-              return 1; // a 排在后面
-            } else if (b.year === 'unknown') {
-              return -1; // b 排在后面
-            } else {
-              // 都是数字年份，按数字大小排序（大的在前面）
-              return parseInt(a.year) > parseInt(b.year) ? -1 : 1;
-            }
-          }
-        })
-      );
-      setShowResults(true);
+      setSearchResults(results);
     } catch (error) {
+      if (signal.aborted) return;
       setSearchResults([]);
       window.dispatchEvent(
         new CustomEvent('globalError', {
@@ -220,7 +173,7 @@ function SearchPageClient() {
         })
       );
     } finally {
-      setIsLoading(false);
+      if (!signal.aborted) setIsLoading(false);
     }
   };
 
@@ -229,17 +182,8 @@ function SearchPageClient() {
     const trimmed = searchQuery.trim().replace(/\s+/g, ' ');
     if (!trimmed) return;
 
-    // 回显搜索框
-    setSearchQuery(trimmed);
-    setIsLoading(true);
-    setShowResults(true);
-
-    router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-    // 直接发请求
-    fetchSearchResults(trimmed);
-
-    // 保存到搜索历史 (事件监听会自动更新界面)
-    addSearchHistory(trimmed);
+    if (trimmed === submittedQuery) setRefresh((value) => value + 1);
+    else router.push(`/search?q=${encodeURIComponent(trimmed)}`);
   };
 
   // 返回顶部功能
@@ -285,9 +229,15 @@ function SearchPageClient() {
           ) : showResults ? (
             <section className='mb-12'>
               {/* 标题 + 聚合开关 */}
-              <div className='mb-8 flex items-center justify-between'>
+              <div className='mb-4 flex items-center justify-between'>
                 <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
                   搜索结果
+                  <span
+                    aria-live='polite'
+                    className='ml-2 text-sm font-normal text-gray-500 dark:text-gray-400'
+                  >
+                    {resultCount} {viewMode === 'agg' ? '部' : '条'}
+                  </span>
                 </h2>
                 {/* 聚合开关 */}
                 <label className='flex items-center gap-2 cursor-pointer select-none'>
@@ -308,6 +258,46 @@ function SearchPageClient() {
                   </div>
                 </label>
               </div>
+              {searchResults.length > 0 && (
+                <div className='mb-6'>
+                  <FilterBar
+                    fields={[
+                      {
+                        label: '视频源',
+                        placeholder: '全部来源',
+                        value: filters.source,
+                        options: choices.sources,
+                        select: (source) => setFilters({ ...filters, source }),
+                      },
+                      {
+                        label: '片名',
+                        placeholder: '全部片名',
+                        value: filters.title,
+                        options: choices.titles,
+                        select: (title) => setFilters({ ...filters, title }),
+                      },
+                      {
+                        label: '年份',
+                        placeholder: '全部年份',
+                        value: filters.year,
+                        options: choices.years,
+                        select: (year) => setFilters({ ...filters, year }),
+                      },
+                      {
+                        label: '排序',
+                        placeholder: '默认排序',
+                        value: filters.order,
+                        options: [
+                          { value: 'desc', label: '年份从新到旧' },
+                          { value: 'asc', label: '年份从旧到新' },
+                        ],
+                        select: (order) => setFilters({ ...filters, order }),
+                      },
+                    ]}
+                    reset={() => setFilters(defaultSearchFilters)}
+                  />
+                </div>
+              )}
               <div
                 key={`search-results-${viewMode}`}
                 className='justify-start grid grid-cols-3 gap-x-2 gap-y-14 sm:gap-y-20 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8'
@@ -319,16 +309,20 @@ function SearchPageClient() {
                           <VideoCard
                             from='search'
                             items={group}
+                            preferBest={!filters.source}
+                            source_name={
+                              filters.source ? group[0].source_name : undefined
+                            }
                             query={
-                              searchQuery.trim() !== group[0].title
-                                ? searchQuery.trim()
+                              submittedQuery !== group[0].title
+                                ? submittedQuery
                                 : ''
                             }
                           />
                         </div>
                       );
                     })
-                  : searchResults.map((item) => (
+                  : filtered.map((item) => (
                       <div
                         key={`all-${item.source}-${item.id}`}
                         className='w-full'
@@ -343,9 +337,7 @@ function SearchPageClient() {
                           source_name={item.source_name}
                           douban_id={item.douban_id?.toString()}
                           query={
-                            searchQuery.trim() !== item.title
-                              ? searchQuery.trim()
-                              : ''
+                            submittedQuery !== item.title ? submittedQuery : ''
                           }
                           year={item.year}
                           from='search'
@@ -353,9 +345,11 @@ function SearchPageClient() {
                         />
                       </div>
                     ))}
-                {searchResults.length === 0 && (
+                {resultCount === 0 && (
                   <div className='col-span-full text-center text-gray-500 py-8 dark:text-gray-400'>
-                    未找到相关结果
+                    {searchResults.length
+                      ? '没有符合筛选条件的结果，请调整条件或重置筛选'
+                      : '未找到相关结果'}
                   </div>
                 )}
               </div>

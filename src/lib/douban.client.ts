@@ -1,3 +1,9 @@
+import {
+  CatalogFilters,
+  recommendationResult,
+  RecommendationType,
+  recommendationUrl,
+} from './douban-filters';
 import { DoubanItem, DoubanResult } from './types';
 import { getDoubanProxyUrl } from './utils';
 
@@ -66,6 +72,31 @@ async function fetchWithTimeout(
  */
 export function shouldUseDoubanClient(): boolean {
   return getDoubanProxyUrl() !== null;
+}
+
+export async function getFilteredCatalog(
+  type: RecommendationType,
+  filters: CatalogFilters,
+  start: number,
+  limit: number
+): Promise<DoubanResult> {
+  if (shouldUseDoubanClient()) {
+    const response = await fetchWithTimeout(
+      recommendationUrl(type, filters, start, limit)
+    );
+    if (!response.ok) throw new Error('豆瓣筛选请求失败');
+    return recommendationResult(await response.json(), start, limit);
+  }
+  const params = new URLSearchParams({
+    mode: 'filter',
+    type,
+    ...filters,
+    start: String(start),
+    limit: String(limit),
+  });
+  const response = await fetch('/api/douban/categories?' + params);
+  if (!response.ok) throw new Error('豆瓣筛选请求失败');
+  return response.json();
 }
 
 /**

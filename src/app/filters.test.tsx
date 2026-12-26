@@ -1,0 +1,183 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useSearchParams } from 'next/navigation';
+
+import { getDoubanCategories, getFilteredCatalog } from '@/lib/douban.client';
+
+import DoubanPage from './douban/page';
+import SearchPage from './search/page';
+
+jest.mock('next/navigation', () => ({
+  useSearchParams: jest.fn(),
+  useRouter: () => ({}),
+}));
+jest.mock(
+  '@/components/PageLayout',
+  () =>
+    ({ children }: { children: React.ReactNode }) =>
+      <div>{children}</div>
+);
+jest.mock(
+  '@/components/VideoCard',
+  () =>
+    ({
+      title,
+      items,
+      preferBest,
+    }: {
+      title?: string;
+      items?: { title: string; source: string }[];
+      preferBest: boolean;
+    }) =>
+      (
+        <span>
+          {items
+            ? items[0].title + '-' + (preferBest ? 'auto' : items[0].source)
+            : title}
+        </span>
+      )
+);
+jest.mock('@/lib/douban.client', () => ({
+  getDoubanCategories: jest.fn(),
+  getFilteredCatalog: jest.fn(),
+}));
+jest.mock('@/lib/db.client', () => ({
+  getSearchHistory: async () => [],
+  subscribeToDataUpdates: () => () => undefined,
+  addSearchHistory: jest.fn(),
+}));
+
+const params = useSearchParams as jest.Mock;
+const select = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const originalFetch = global.fetch;
+afterEach(() => {
+  global.fetch = originalFetch;
+  jest.clearAllMocks();
+});
+
+it('筛选后聚合卡片按选择的源播放，切换模式保留条件，重置后恢复列表', async () => {
+  params.mockReturnValue(new URLSearchParams({ q: '春' }));
+  const item = {
+    id: '1',
+    title: '春天',
+    source: 'a',
+    source_name: '甲',
+    year: '2024',
+    episodes: ['url'],
+  };
+  const results = [
+    item,
+    { ...item, source: 'b', source_name: '乙' },
+    { ...item, id: '2', title: '春雨', year: '2023' },
+  ];
+  global.fetch = jest
+    .fn()
+    .mockResolvedValue({ ok: true, json: async () => ({ results }) });
+  render(<SearchPage />);
+  await screen.findByText('春天-auto');
+  select('视频源', 'b');
+  expect(screen.getByText('春天-b')).toBeTruthy();
+  fireEvent.click(screen.getByRole('checkbox'));
+  expect(screen.getAllByText('春天', { selector: 'span' })).toHaveLength(1);
+  select('年份', '2023');
+  expect(screen.getByText(/没有符合筛选条件/)).toBeTruthy();
+  fireEvent.click(screen.getByText('重置筛选'));
+  expect(screen.getAllByText('春天', { selector: 'span' })).toHaveLength(2);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果', async () => {
+  params.mockReturnValue(new URLSearchParams({ type: 'tv' }));
+  const data = (title: string, hasMore = false) => ({
+    code: 200,
+    list: [{ id: title, title }],
+    hasMore,
+  });
+  (getDoubanCategories as jest.Mock).mockResolvedValue(data('热门剧集'));
+  let resolveOld: (value: unknown) => void = () => undefined;
+  const advanced = getFilteredCatalog as jest.Mock;
+  advanced
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        })
+    )
+    .mockResolvedValueOnce(data('新结果', true))
+    .mockResolvedValueOnce(data('下一页'))
+    .mockResolvedValueOnce(data('不限条件'));
+  render(<DoubanPage />);
+  await screen.findByText('热门剧集');
+  expect(getDoubanCategories).toHaveBeenCalledWith(
+    expect.objectContaining({ category: 'tv', type: 'tv' })
+  );
+  fireEvent.click(screen.getByText('全部剧集'));
+  await waitFor(() => expect(advanced).toHaveBeenCalledTimes(1));
+  select('平台', 'Netflix');
+  select('类型', '剧情');
+  await screen.findByText('新结果');
+  resolveOld(data('过时结果'));
+  fireEvent.click(screen.getByText('加载更多'));
+  await screen.findByText('下一页');
+  expect(screen.queryByText('过时结果')).toBeNull();
+  expect(screen.getByText('新结果')).toBeTruthy();
+  expect(advanced).toHaveBeenLastCalledWith(
+    'tv',
+    expect.objectContaining({ platform: 'Netflix', genre: '剧情' }),
+    25,
+    25
+  );
+  fireEvent.click(screen.getByText('重置筛选'));
+  await screen.findByText('不限条件');
+  expect(advanced).toHaveBeenLastCalledWith(
+    'tv',
+    expect.objectContaining({ platform: '', genre: '' }),
+    0,
+    25
+  );
+  expect(screen.queryByText('下一页')).toBeNull();
+});
+
+it('动漫默认展示本地当天日历，支持切换星期、番剧和剧场版', async () => {
+  params.mockReturnValue(new URLSearchParams({ type: 'anime' }));
+  const week = Object.fromEntries(
+    Array.from({ length: 7 }, (_, i) => [
+      i + 1,
+      [{ id: 'bgm:' + i, title: '每日动画' + (i + 1) }],
+    ])
+  );
+  global.fetch = jest
+    .fn()
+    .mockResolvedValue({ ok: true, json: async () => week });
+  const advanced = getFilteredCatalog as jest.Mock;
+  advanced.mockImplementation(async (type: string) => ({
+    code: 200,
+    list: [{ id: '1', title: type === 'anime' ? '番剧结果' : '动画电影' }],
+  }));
+  render(<DoubanPage />);
+  const day = new Date().getDay() || 7;
+  await screen.findByText('每日动画' + day);
+  expect(global.fetch).toHaveBeenCalledWith('/api/bangumi/calendar');
+  fireEvent.click(screen.getByText(day === 1 ? '周日' : '周一'));
+  await screen.findByText(day === 1 ? '每日动画7' : '每日动画1');
+  expect(screen.queryByText('加载更多')).toBeNull();
+  fireEvent.click(screen.getByText('番剧'));
+  select('类型', '奇幻');
+  select('平台', 'Netflix');
+  await screen.findByText('番剧结果');
+  expect(advanced).toHaveBeenLastCalledWith(
+    'anime',
+    expect.objectContaining({ genre: '奇幻', platform: 'Netflix' }),
+    0,
+    25
+  );
+  fireEvent.click(screen.getByText('剧场版'));
+  await screen.findByText('动画电影');
+  expect(screen.queryByLabelText('平台')).toBeNull();
+  expect(advanced).toHaveBeenLastCalledWith(
+    'anime-film',
+    expect.objectContaining({ platform: '' }),
+    0,
+    25
+  );
+});

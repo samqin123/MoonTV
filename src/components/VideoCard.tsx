@@ -36,6 +36,7 @@ interface VideoCardProps {
   onDelete?: () => void;
   rate?: string;
   items?: SearchResult[];
+  preferBest?: boolean;
   type?: string;
 }
 
@@ -132,6 +133,7 @@ export default function VideoCard({
   onDelete,
   rate,
   items,
+  preferBest = true,
   type = '',
 }: VideoCardProps) {
   const router = useRouter();
@@ -287,7 +289,7 @@ export default function VideoCard({
         `/play?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
           actualTitle
         )}${actualYear ? `&year=${actualYear}` : ''}${
-          isAggregate ? '&prefer=true' : ''
+          isAggregate && preferBest ? '&prefer=true' : ''
         }${
           actualQuery ? `&stitle=${encodeURIComponent(actualQuery.trim())}` : ''
         }${actualSearchType ? `&stype=${actualSearchType}` : ''}`
@@ -301,6 +303,7 @@ export default function VideoCard({
     actualTitle,
     actualYear,
     isAggregate,
+    preferBest,
     actualQuery,
     actualSearchType,
   ]);
@@ -423,12 +426,15 @@ export default function VideoCard({
           </div>
         )}
 
-        {/* 豆瓣链接 */}
+        {/* 条目详情链接 */}
         {config.showDoubanLink &&
           actualDoubanId &&
           !actualDoubanId.startsWith('tmdb:') && (
             <a
-              href={`https://movie.douban.com/subject/${actualDoubanId}`}
+              href={actualDoubanId.startsWith('bgm:')
+                ? `https://bgm.tv/subject/${actualDoubanId.slice(4)}`
+                : `https://movie.douban.com/subject/${actualDoubanId}`}
+              aria-label={actualDoubanId.startsWith('bgm:') ? '查看 Bangumi 条目' : '查看豆瓣条目'}
               target='_blank'
               rel='noopener noreferrer'
               onClick={(e) => e.stopPropagation()}
