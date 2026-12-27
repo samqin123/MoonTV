@@ -13,9 +13,9 @@ import {
   saveFavorite,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { useImageRoute } from '@/lib/douban-proxy.client';
 import { getFallbackPoster } from '@/lib/tmdb-poster-client';
 import { SearchResult } from '@/lib/types';
-import { processImageUrl } from '@/lib/utils';
 
 import { ImagePlaceholder } from '@/components/ImagePlaceholder';
 
@@ -42,16 +42,19 @@ interface VideoCardProps {
 
 function VideoPoster({
   src,
+  retry,
   title,
   fallbackType,
   year,
 }: {
   src: string;
+  retry: string;
   title: string;
   fallbackType?: 'movie' | 'tv';
   year?: string;
 }) {
   const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [primaryFailed, setPrimaryFailed] = useState(!src);
   const [fallback, setFallback] = useState('');
   const [fallbackFinished, setFallbackFinished] = useState(false);
@@ -70,7 +73,7 @@ function VideoPoster({
     };
   }, [primaryFailed, fallbackType, title, year]);
 
-  const imageSrc = primaryFailed ? fallback : src;
+  const imageSrc = primaryFailed ? fallback : retrying ? retry : src;
   if (
     fallbackFailed ||
     (primaryFailed &&
@@ -99,6 +102,7 @@ function VideoPoster({
           onError={() => {
             setLoaded(false);
             if (primaryFailed) setFallbackFailed(true);
+            else if (retry && !retrying) setRetrying(true);
             else setPrimaryFailed(true);
           }}
         />
@@ -180,6 +184,7 @@ export default function VideoCard({
   // 分类只用于卡片展示，播放页和收藏用原始片名匹配其他源。
   const displayTitle = typeName ? `${actualTitle} ${typeName}` : actualTitle;
   const actualPoster = aggregateData?.first.poster ?? poster;
+  const posterRoute = useImageRoute(actualPoster);
   const actualSource = aggregateData?.first.source ?? source;
   const actualId = aggregateData?.first.id ?? id;
   const actualDoubanId = String(
@@ -358,10 +363,8 @@ export default function VideoCard({
       {/* 海报容器 */}
       <div className='relative aspect-[2/3] overflow-hidden rounded-lg'>
         <VideoPoster
-          key={`${processImageUrl(
-            actualPoster
-          )}|${actualTitle}|${type}|${year}`}
-          src={processImageUrl(actualPoster)}
+          key={`${posterRoute.src}|${actualTitle}|${type}|${year}`}
+          {...posterRoute}
           title={actualTitle}
           fallbackType={
             from === 'douban' && !douban_id?.startsWith('tmdb:')

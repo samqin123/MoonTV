@@ -1,3 +1,5 @@
+import type { ProxySettings } from './douban-proxy';
+
 export interface UserGroup {
   id: string;
   name: string;
@@ -10,6 +12,7 @@ export interface AdminConfig {
     Announcement: string;
     SearchDownstreamMaxPage: number;
     FluidSearch?: boolean;
+    DoubanRoutes?: ProxySettings;
     SiteInterfaceCacheTime: number;
     ImageProxy: string;
     DoubanProxy: string;

@@ -1,11 +1,12 @@
 import {
   CatalogFilters,
+  RecommendationFeed,
   recommendationResult,
   RecommendationType,
   recommendationUrl,
 } from './douban-filters';
-import { DoubanItem, DoubanResult } from './types';
-import { getDoubanProxyUrl } from './utils';
+import { dataProxyUrl } from './douban-proxy.client';
+import { DoubanResult } from './types';
 
 interface DoubanCategoriesParams {
   kind: 'tv' | 'movie';
@@ -31,62 +32,46 @@ interface DoubanCategoryApiResponse {
   }>;
 }
 
-/**
- * 带超时的 fetch 请求
- */
-async function fetchWithTimeout(
-  url: string,
-  options: RequestInit = {}
-): Promise<Response> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
-
-  // 检查是否使用代理
-  const proxyUrl = getDoubanProxyUrl();
-  const finalUrl = proxyUrl ? `${proxyUrl}${encodeURIComponent(url)}` : url;
-
-  const fetchOptions: RequestInit = {
-    ...options,
-    signal: controller.signal,
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-      Referer: 'https://movie.douban.com/',
-      Accept: 'application/json, text/plain, */*',
-      ...options.headers,
-    },
-  };
-
-  try {
-    const response = await fetch(finalUrl, fetchOptions);
-    clearTimeout(timeoutId);
-    return response;
-  } catch (error) {
-    clearTimeout(timeoutId);
-    throw error;
+// CDN 和自定义代理失败时回到同一个本站接口，保留服务端既有 TMDB 备用策略。
+async function loadCatalog(
+  target: string | null,
+  local: string,
+  parse: (data: unknown) => DoubanResult
+): Promise<DoubanResult> {
+  const url = target && (await dataProxyUrl(target));
+  if (url) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+        referrerPolicy: 'no-referrer',
+      });
+      if (response.ok) {
+        const result = parse(await response.json());
+        if (
+          result.list.every((item) => item.id && typeof item.title === 'string')
+        )
+          return result;
+      }
+    } catch {
+      // 超时、跨域失败或响应格式错误时，继续请求本站。
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  const response = await fetch(local);
+  if (!response.ok) throw new Error('获取豆瓣数据失败');
+  return response.json();
 }
 
-/**
- * 检查是否应该使用客户端获取豆瓣数据
- */
-export function shouldUseDoubanClient(): boolean {
-  return getDoubanProxyUrl() !== null;
-}
-
-export async function getFilteredCatalog(
+export function getFilteredCatalog(
   type: RecommendationType,
   filters: CatalogFilters,
   start: number,
   limit: number
 ): Promise<DoubanResult> {
-  if (shouldUseDoubanClient()) {
-    const response = await fetchWithTimeout(
-      recommendationUrl(type, filters, start, limit)
-    );
-    if (!response.ok) throw new Error('豆瓣筛选请求失败');
-    return recommendationResult(await response.json(), start, limit);
-  }
   const params = new URLSearchParams({
     mode: 'filter',
     type,
@@ -96,104 +81,44 @@ export async function getFilteredCatalog(
   for (const [key, value] of Object.entries(filters)) {
     if (value) params.set(key, value);
   }
-  const response = await fetch('/api/douban/categories?' + params);
-  if (!response.ok) throw new Error('豆瓣筛选请求失败');
-  return response.json();
+  return loadCatalog(
+    recommendationUrl(type, filters, start, limit),
+    '/api/douban/categories?' + params,
+    (data) => recommendationResult(data as RecommendationFeed, start, limit)
+  );
 }
 
-/**
- * 浏览器端豆瓣分类数据获取函数
- */
-export async function fetchDoubanCategories(
-  params: DoubanCategoriesParams
-): Promise<DoubanResult> {
-  const { kind, category, type, pageLimit = 20, pageStart = 0 } = params;
-
-  // 验证参数
-  if (!['tv', 'movie'].includes(kind)) {
-    throw new Error('kind 参数必须是 tv 或 movie');
-  }
-
-  if (!category || !type) {
-    throw new Error('category 和 type 参数不能为空');
-  }
-
-  if (pageLimit < 1 || pageLimit > 100) {
-    throw new Error('pageLimit 必须在 1-100 之间');
-  }
-
-  if (pageStart < 0) {
-    throw new Error('pageStart 不能小于 0');
-  }
-
-  const target = `https://m.douban.com/rexxar/api/v2/subject/recent_hot/${kind}?start=${pageStart}&limit=${pageLimit}&category=${category}&type=${type}`;
-
-  try {
-    const response = await fetchWithTimeout(target);
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-
-    const doubanData: DoubanCategoryApiResponse = await response.json();
-
-    // 转换数据格式
-    const list: DoubanItem[] = doubanData.items.map((item) => ({
-      id: item.id,
-      title: item.title,
-      poster: item.pic?.normal || item.pic?.large || '',
-      rate: item.rating?.value ? item.rating.value.toFixed(1) : '',
-      year: item.card_subtitle?.match(/(\d{4})/)?.[1] || '',
-    }));
-
-    return {
+export function getDoubanCategories({
+  kind,
+  category,
+  type,
+  pageLimit = 20,
+  pageStart = 0,
+}: DoubanCategoriesParams): Promise<DoubanResult> {
+  const params = new URLSearchParams({
+    category,
+    type,
+    limit: String(pageLimit),
+    start: String(pageStart),
+  });
+  return loadCatalog(
+    'https://m.douban.com/rexxar/api/v2/subject/recent_hot/' +
+      kind +
+      '?' +
+      params,
+    '/api/douban/categories?kind=' + kind + '&' + params,
+    (data) => ({
       code: 200,
       message: '获取成功',
-      list: list,
-    };
-  } catch (error) {
-    // 触发全局错误提示
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('globalError', {
-          detail: { message: '获取豆瓣分类数据失败' },
-        })
-      );
-    }
-    throw new Error(`获取豆瓣分类数据失败: ${(error as Error).message}`);
-  }
-}
-
-/**
- * 统一的豆瓣分类数据获取函数，根据代理设置选择使用服务端 API 或客户端代理获取
- */
-export async function getDoubanCategories(
-  params: DoubanCategoriesParams
-): Promise<DoubanResult> {
-  if (shouldUseDoubanClient()) {
-    // 使用客户端代理获取（当设置了代理 URL 时）
-    return fetchDoubanCategories(params);
-  } else {
-    // 使用服务端 API（当没有设置代理 URL 时）
-    const { kind, category, type, pageLimit = 20, pageStart = 0 } = params;
-    const response = await fetch(
-      `/api/douban/categories?kind=${kind}&category=${category}&type=${type}&limit=${pageLimit}&start=${pageStart}`
-    );
-
-    if (!response.ok) {
-      // 触发全局错误提示
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('globalError', {
-            detail: { message: '获取豆瓣分类数据失败' },
-          })
-        );
-      }
-      throw new Error('获取豆瓣分类数据失败');
-    }
-
-    return response.json();
-  }
+      list: (data as DoubanCategoryApiResponse).items.map((item) => ({
+        id: String(item.id ?? ''),
+        title: item.title,
+        poster: item.pic?.normal || item.pic?.large || '',
+        rate: item.rating?.value ? item.rating.value.toFixed(1) : '',
+        year: item.card_subtitle?.match(/\d{4}/)?.[0] || '',
+      })),
+    })
+  );
 }
 
 interface DoubanListParams {
@@ -203,90 +128,50 @@ interface DoubanListParams {
   pageStart?: number;
 }
 
-export async function getDoubanList(
-  params: DoubanListParams
-): Promise<DoubanResult> {
-  const { tag, type, pageLimit = 20, pageStart = 0 } = params;
-  if (shouldUseDoubanClient()) {
-    // 使用客户端代理获取（当设置了代理 URL 时）
-    return fetchDoubanList(params);
-  } else {
-    const response = await fetch(
-      `/api/douban?tag=${tag}&type=${type}&pageSize=${pageLimit}&pageStart=${pageStart}`
-    );
-
-    if (!response.ok) {
-      // 触发全局错误提示
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('globalError', {
-            detail: { message: '获取豆瓣列表数据失败' },
-          })
-        );
-      }
-      throw new Error('获取豆瓣列表数据失败');
+export function getDoubanList({
+  tag,
+  type,
+  pageLimit = 20,
+  pageStart = 0,
+}: DoubanListParams): Promise<DoubanResult> {
+  const params = new URLSearchParams({
+    type,
+    tag,
+    sort: 'recommend',
+    page_limit: String(pageLimit),
+    page_start: String(pageStart),
+  });
+  const local = new URLSearchParams({
+    tag,
+    type,
+    pageSize: String(pageLimit),
+    pageStart: String(pageStart),
+  });
+  return loadCatalog(
+    tag === 'top250'
+      ? null
+      : 'https://movie.douban.com/j/search_subjects?' + params,
+    '/api/douban?' + local,
+    (data) => {
+      const { subjects } = data as {
+        subjects: {
+          id: string;
+          title: string;
+          cover?: string;
+          rate?: string;
+        }[];
+      };
+      return {
+        code: 200,
+        message: '获取成功',
+        list: subjects.map((item) => ({
+          id: String(item.id ?? ''),
+          title: item.title,
+          poster: item.cover || '',
+          rate: item.rate || '',
+          year: '',
+        })),
+      };
     }
-
-    return response.json();
-  }
-}
-
-export async function fetchDoubanList(
-  params: DoubanListParams
-): Promise<DoubanResult> {
-  const { tag, type, pageLimit = 20, pageStart = 0 } = params;
-
-  // 验证参数
-  if (!tag || !type) {
-    throw new Error('tag 和 type 参数不能为空');
-  }
-
-  if (!['tv', 'movie'].includes(type)) {
-    throw new Error('type 参数必须是 tv 或 movie');
-  }
-
-  if (pageLimit < 1 || pageLimit > 100) {
-    throw new Error('pageLimit 必须在 1-100 之间');
-  }
-
-  if (pageStart < 0) {
-    throw new Error('pageStart 不能小于 0');
-  }
-
-  const target = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${tag}&sort=recommend&page_limit=${pageLimit}&page_start=${pageStart}`;
-
-  try {
-    const response = await fetchWithTimeout(target);
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }
-
-    const doubanData: DoubanCategoryApiResponse = await response.json();
-
-    // 转换数据格式
-    const list: DoubanItem[] = doubanData.items.map((item) => ({
-      id: item.id,
-      title: item.title,
-      poster: item.pic?.normal || item.pic?.large || '',
-      rate: item.rating?.value ? item.rating.value.toFixed(1) : '',
-      year: item.card_subtitle?.match(/(\d{4})/)?.[1] || '',
-    }));
-
-    return {
-      code: 200,
-      message: '获取成功',
-      list: list,
-    };
-  } catch (error) {
-    // 触发全局错误提示
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('globalError', {
-          detail: { message: '获取豆瓣列表数据失败' },
-        })
-      );
-    }
-    throw new Error(`获取豆瓣分类数据失败: ${(error as Error).message}`);
-  }
+  );
 }

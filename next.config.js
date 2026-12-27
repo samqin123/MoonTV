@@ -68,7 +68,7 @@ const withPWA = require('next-pwa')({
   runtimeCaching: [
     {
       urlPattern: ({ url, sameOrigin }) =>
-        sameOrigin && /^\/api\/(search|detail|admin)(\/|$)/.test(url.pathname),
+        sameOrigin && /^\/api\/(search|detail|admin|douban\/proxy-config)(\/|$)/.test(url.pathname),
       handler: 'NetworkOnly',
     },
     ...require('next-pwa/cache'),

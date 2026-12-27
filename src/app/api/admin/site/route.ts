@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { getStorage } from '@/lib/db';
+import { validSettings } from '@/lib/douban-proxy';
 
 export const runtime = 'edge';
 
@@ -57,6 +58,7 @@ export async function POST(request: NextRequest) {
       typeof ImageProxy !== 'string' ||
       typeof DoubanProxy !== 'string' ||
       typeof DisableYellowFilter !== 'boolean' ||
+      (body.DoubanRoutes !== undefined && !validSettings(body.DoubanRoutes)) ||
       (FluidSearch !== undefined && typeof FluidSearch !== 'boolean')
     ) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
@@ -76,8 +78,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 更新缓存中的站点设置
-    adminConfig.SiteConfig = {
+    const site = {
       SiteName,
       Announcement,
       SearchDownstreamMaxPage,
@@ -86,12 +87,11 @@ export async function POST(request: NextRequest) {
       DoubanProxy,
       DisableYellowFilter,
       FluidSearch: FluidSearch ?? adminConfig.SiteConfig.FluidSearch ?? true,
+      DoubanRoutes: body.DoubanRoutes ?? adminConfig.SiteConfig.DoubanRoutes,
     };
 
-    // 写入数据库
-    if (storage && typeof (storage as any).setAdminConfig === 'function') {
-      await (storage as any).setAdminConfig(adminConfig);
-    }
+    await storage.setAdminConfig({ ...adminConfig, SiteConfig: site });
+    adminConfig.SiteConfig = site;
 
     return NextResponse.json(
       { ok: true },
