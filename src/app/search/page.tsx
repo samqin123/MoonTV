@@ -16,6 +16,7 @@ import {
   defaultSearchFilters,
   filterSearch,
   groupSearch,
+  matchingTitles,
   searchChoices,
 } from '@/lib/search-filters';
 import { readSearchStream, SearchProgress } from '@/lib/search-stream';
@@ -25,6 +26,29 @@ import { yellowWords } from '@/lib/yellow';
 import FilterBar from '@/components/FilterBar';
 import PageLayout from '@/components/PageLayout';
 import VideoCard from '@/components/VideoCard';
+
+function SearchToggle({
+  label,
+  checked,
+  toggle,
+}: {
+  label: string;
+  checked: boolean;
+  toggle: () => void;
+}) {
+  return (
+    <label className='flex cursor-pointer select-none items-center gap-2 text-sm text-gray-700 dark:text-gray-300'>
+      {label}
+      <input
+        type='checkbox'
+        className='peer sr-only'
+        checked={checked}
+        onChange={toggle}
+      />
+      <span className='relative h-5 w-9 rounded-full bg-gray-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-green-500 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-green-500 dark:bg-gray-600' />
+    </label>
+  );
+}
 
 function SearchPageClient() {
   // 搜索历史
@@ -59,11 +83,28 @@ function SearchPageClient() {
   const submittedQuery = searchParams.get('q')?.trim() || '';
   const [refresh, setRefresh] = useState(0);
   const [filters, setFilters] = useState(defaultSearchFilters);
-  const choices = useMemo(() => searchChoices(searchResults), [searchResults]);
-  const filtered = useMemo(
-    () => filterSearch(searchResults, submittedQuery, filters),
-    [searchResults, submittedQuery, filters]
+  const [precise, setPrecise] = useState(true);
+  const visibleResults = useMemo(
+    () =>
+      precise ? matchingTitles(searchResults, submittedQuery) : searchResults,
+    [precise, searchResults, submittedQuery]
   );
+  const choices = useMemo(
+    () => searchChoices(visibleResults, submittedQuery),
+    [visibleResults, submittedQuery]
+  );
+  const filtered = useMemo(
+    () => filterSearch(visibleResults, submittedQuery, filters),
+    [visibleResults, submittedQuery, filters]
+  );
+  const togglePrecise = () => {
+    if (!precise) {
+      const matches = matchingTitles(searchResults, submittedQuery);
+      if (!filterSearch(matches, submittedQuery, filters).length)
+        setFilters({ ...defaultSearchFilters, order: filters.order });
+    }
+    setPrecise(!precise);
+  };
   const aggregatedResults = useMemo(
     () => (viewMode === 'agg' ? groupSearch(filtered) : []),
     [viewMode, filtered]
@@ -255,8 +296,7 @@ function SearchPageClient() {
             </div>
           ) : showResults ? (
             <section className='mb-12'>
-              {/* 标题 + 聚合开关 */}
-              <div className='mb-4 flex items-center justify-between'>
+              <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
                 <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
                   搜索结果
                   <span
@@ -266,24 +306,20 @@ function SearchPageClient() {
                     {resultCount} {viewMode === 'agg' ? '部' : '条'}
                   </span>
                 </h2>
-                {/* 聚合开关 */}
-                <label className='flex items-center gap-2 cursor-pointer select-none'>
-                  <span className='text-sm text-gray-700 dark:text-gray-300'>
-                    聚合
-                  </span>
-                  <div className='relative'>
-                    <input
-                      type='checkbox'
-                      className='sr-only peer'
-                      checked={viewMode === 'agg'}
-                      onChange={() =>
-                        setViewMode(viewMode === 'agg' ? 'all' : 'agg')
-                      }
-                    />
-                    <div className='w-9 h-5 bg-gray-300 rounded-full peer-checked:bg-green-500 transition-colors dark:bg-gray-600'></div>
-                    <div className='absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4'></div>
-                  </div>
-                </label>
+                <div className='ml-auto flex items-center gap-4'>
+                  <SearchToggle
+                    label='精准搜索'
+                    checked={precise}
+                    toggle={togglePrecise}
+                  />
+                  <SearchToggle
+                    label='聚合'
+                    checked={viewMode === 'agg'}
+                    toggle={() =>
+                      setViewMode(viewMode === 'agg' ? 'all' : 'agg')
+                    }
+                  />
+                </div>
               </div>
               {progress && !searchError && (
                 <div
@@ -324,7 +360,7 @@ function SearchPageClient() {
                   </button>
                 </div>
               )}
-              {searchResults.length > 0 && (
+              {visibleResults.length > 0 && (
                 <div className='mb-6'>
                   <FilterBar
                     fields={[
@@ -416,7 +452,9 @@ function SearchPageClient() {
                   progress?.total !== 0 &&
                   resultCount === 0 && (
                     <div className='col-span-full text-center text-gray-500 py-8 dark:text-gray-400'>
-                      {searchResults.length
+                      {precise && searchResults.length && !visibleResults.length
+                        ? '没有片名包含完整关键词，关闭「精准搜索」可查看其他结果'
+                        : searchResults.length
                         ? '没有符合筛选条件的结果，请调整条件或重置筛选'
                         : '未找到相关结果'}
                     </div>

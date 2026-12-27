@@ -7,12 +7,21 @@ export const defaultSearchFilters = {
   order: '',
 };
 
-const titleKey = (value: string) => value.replace(/\s+/g, '').toLowerCase();
+const titleKey = (value: string) => {
+  const key = value.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  return key.replace(/[·•.,:;!?、。…—_\-'"“”‘’《》【】()[\]{}/]/g, '') || key;
+};
+
+export function matchingTitles(results: SearchResult[], query: string) {
+  const keyword = titleKey(query);
+  return results.filter((item) => titleKey(item.title).includes(keyword));
+}
 const yearKey = (value: string) => (/^\d{4}$/.test(value) ? value : 'unknown');
 const byLabel = (a: { label: string }, b: { label: string }) =>
   a.label.localeCompare(b.label, 'zh-CN');
 
-export function searchChoices(results: SearchResult[]) {
+export function searchChoices(results: SearchResult[], query = '') {
+  const exact = titleKey(query);
   const sources = new Map<string, string>();
   const titles = new Map<string, string>();
   const years = new Set<string>();
@@ -29,7 +38,8 @@ export function searchChoices(results: SearchResult[]) {
       label: names.get(name) === 1 ? name : name + '（' + value + '）',
     })).sort(byLabel),
     titles: Array.from(titles, ([value, label]) => ({ value, label })).sort(
-      byLabel
+      (a, b) =>
+        Number(b.value === exact) - Number(a.value === exact) || byLabel(a, b)
     ),
     years: Array.from(years)
       .sort((a, b) => (Number(b) || 0) - (Number(a) || 0))

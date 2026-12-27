@@ -94,7 +94,7 @@ it('筛选后聚合卡片按选择的源播放，切换模式保留条件，重�
   await screen.findByText('春天-auto');
   await select('视频源', '乙');
   expect(screen.getByText('春天-b')).toBeTruthy();
-  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByRole('checkbox', { name: '聚合' }));
   expect(screen.getAllByText('春天', { selector: 'span' })).toHaveLength(1);
   await select('年份', '2023');
   expect(screen.getByText(/没有符合筛选条件/)).toBeTruthy();
@@ -107,8 +107,38 @@ it('筛选后聚合卡片按选择的源播放，切换模式保留条件，重�
   );
 });
 
+it('精准搜索同步过滤片名和卡片，切换时不重新请求，清除失效选择', async () => {
+  params.mockReturnValue(new URLSearchParams({ q: '血战' }));
+  const results = ['血战钢锯岭', '血色浪漫', '战狼'].map((title, i) => ({
+    title,
+    id: String(i),
+    source: 'a',
+    source_name: '甲',
+    year: '2024',
+    episodes: ['url'],
+  }));
+  global.fetch = jest
+    .fn()
+    .mockResolvedValue({ ok: true, json: async () => ({ results }) });
+  render(<SearchPage />);
+  await screen.findByText('血战钢锯岭-auto');
+  const toggle = screen.getByRole('checkbox', { name: '精准搜索' });
+  expect(screen.queryByText('战狼-auto')).toBeNull();
+  fireEvent.pointerDown(screen.getByLabelText('片名'), { button: 0 });
+  await screen.findByRole('option', { name: '血战钢锯岭' });
+  expect(screen.queryByRole('option', { name: '血色浪漫' })).toBeNull();
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+  fireEvent.click(toggle);
+  expect(screen.getByText('战狼-auto')).toBeTruthy();
+  await select('片名', '战狼');
+  fireEvent.click(toggle);
+  expect(screen.getByText('血战钢锯岭-auto')).toBeTruthy();
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
 it('流式结果未完成时可以查看和筛选，后续批次保留筛选条件', async () => {
-  params.mockReturnValue(new URLSearchParams({ q: 'spring' }));
+  params.mockReturnValue(new URLSearchParams({ q: '春' }));
   const encoder = new Encoder();
   let send: (value: object) => void = () => undefined;
   const item = {
@@ -137,7 +167,7 @@ it('流式结果未完成时可以查看和筛选，后续批次保留筛选条�
   render(<SearchPage />);
   await screen.findByText('春天-auto');
   expect(global.fetch).toHaveBeenCalledWith(
-    '/api/search?q=spring&stream=auto',
+    '/api/search?q=' + encodeURIComponent('春') + '&stream=auto',
     expect.anything()
   );
   expect(screen.getByText(/1\/2 个视频源/)).toBeTruthy();
@@ -145,7 +175,10 @@ it('流式结果未完成时可以查看和筛选，后续批次保留筛选条�
   send({
     type: 'source',
     index: 0,
-    results: [{ ...item, source: 'b', source_name: '乙', title: '春雨' }],
+    results: [
+      { ...item, source: 'b', source_name: '乙', title: '春雨' },
+      { ...item, id: '9', title: '夏天' },
+    ],
   });
   send({ type: 'complete' });
   await screen.findByText(/2\/2 个视频源/);
@@ -153,6 +186,7 @@ it('流式结果未完成时可以查看和筛选，后续批次保留筛选条�
   expect(screen.queryByText('春雨-auto')).toBeNull();
   fireEvent.click(screen.getByText('重置筛选'));
   expect(screen.getByText('春雨-auto')).toBeTruthy();
+  expect(screen.queryByText('夏天-auto')).toBeNull();
 });
 
 it('热门入口保持原有分类请求，筛选支持翻页并忽略旧结果', async () => {

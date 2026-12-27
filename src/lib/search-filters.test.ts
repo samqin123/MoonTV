@@ -2,6 +2,7 @@ import {
   defaultSearchFilters,
   filterSearch,
   groupSearch,
+  matchingTitles,
   searchChoices,
 } from './search-filters';
 
@@ -15,6 +16,28 @@ const movie = {
   poster: '',
 };
 const other = { ...movie, title: '远山', source: 'two' };
+it('片名连续包含关键词，忽略空格、大小写和常见标点', () => {
+  const results = [
+    '血战钢锯岭',
+    '血色浪漫',
+    '铁血战士',
+    '战狼',
+    '血·战',
+    '血 战',
+    'Ａ-B：Ｃ',
+  ].map((title) => ({ ...movie, title }));
+  const matches = matchingTitles(results, '血战');
+  expect(matches.map((item) => item.title)).toEqual([
+    '血战钢锯岭',
+    '铁血战士',
+    '血·战',
+    '血 战',
+  ]);
+  expect(
+    searchChoices(matches, '血战').titles.map((item) => item.value)
+  ).toEqual(['血战', '铁血战士', '血战钢锯岭']);
+  expect(matchingTitles(results, 'abc')).toEqual([results[6]]);
+});
 const items = [
   movie,
   other,
