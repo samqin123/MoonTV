@@ -2,7 +2,7 @@
 
 import { CheckCircle, Film, Heart, Link, PlayCircleIcon } from 'lucide-react';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
+import NextLink from 'next/link';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
@@ -140,7 +140,6 @@ export default function VideoCard({
   preferBest = true,
   type = '',
 }: VideoCardProps) {
-  const router = useRouter();
   const [favorited, setFavorited] = useState(false);
 
   const isAggregate = from === 'search' && !!items?.length;
@@ -282,29 +281,27 @@ export default function VideoCard({
     [from, actualSource, actualId, onDelete]
   );
 
-  const handleClick = useCallback(() => {
+  const playHref = useMemo(() => {
+    const params = new URLSearchParams();
     if (from === 'douban') {
-      router.push(
-        `/play?title=${encodeURIComponent(actualTitle.trim())}${
-          actualYear ? `&year=${actualYear}` : ''
-        }${actualSearchType ? `&stype=${actualSearchType}` : ''}`
-      );
-    } else if (actualSource && actualId) {
-      router.push(
-        `/play?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
-          actualTitle
-        )}${actualYear ? `&year=${actualYear}` : ''}${
-          isAggregate && preferBest ? '&prefer=true' : ''
-        }${
-          actualQuery ? `&stitle=${encodeURIComponent(actualQuery.trim())}` : ''
-        }${actualSearchType ? `&stype=${actualSearchType}` : ''}`
-      );
+      params.set('title', actualTitle.trim());
+    } else {
+      if (!actualSource || !actualId) return null;
+      params.set('source', actualSource);
+      params.set('id', actualId);
+      params.set('title', actualTitle);
     }
+    if (actualYear) params.set('year', actualYear);
+    if (from !== 'douban') {
+      if (isAggregate && preferBest) params.set('prefer', 'true');
+      if (actualQuery) params.set('stitle', actualQuery.trim());
+    }
+    if (actualSearchType) params.set('stype', actualSearchType);
+    return '/play?' + params.toString();
   }, [
     from,
     actualSource,
     actualId,
-    router,
     actualTitle,
     actualYear,
     isAggregate,
@@ -355,11 +352,24 @@ export default function VideoCard({
     return configs[from] || configs.search;
   }, [from, isAggregate, actualDoubanId, rate]);
 
+  const titleContent = (
+    <span className='relative z-[2] block'>
+      <span className='block text-sm font-semibold truncate text-gray-900 dark:text-gray-100 transition-colors duration-300 ease-in-out group-hover:text-green-600 dark:group-hover:text-green-400 peer'>
+        {displayTitle}
+      </span>
+      {/* 自定义 tooltip */}
+      <span
+        aria-hidden='true'
+        className='absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-3 py-1 bg-gray-800 text-white text-xs rounded-md shadow-lg opacity-0 invisible peer-hover:opacity-100 peer-hover:visible transition-all duration-200 ease-out delay-100 whitespace-nowrap pointer-events-none'
+      >
+        {displayTitle}
+        <span className='absolute top-full left-1/2 transform -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-gray-800'></span>
+      </span>
+    </span>
+  );
+
   return (
-    <div
-      className='group relative w-full rounded-lg bg-transparent cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.05] hover:z-[500]'
-      onClick={handleClick}
-    >
+    <div className='group relative w-full rounded-lg bg-transparent cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.05] hover:z-[500]'>
       {/* 海报容器 */}
       <div className='relative aspect-[2/3] overflow-hidden rounded-lg'>
         <VideoPoster
@@ -385,31 +395,41 @@ export default function VideoCard({
             <PlayCircleIcon
               size={50}
               strokeWidth={0.8}
-              className='text-white fill-transparent transition-all duration-300 ease-out hover:fill-green-500 hover:scale-[1.1]'
+              className='text-white fill-transparent transition-all duration-300 ease-out group-hover:fill-green-500 group-hover:scale-[1.1]'
             />
           </div>
         )}
 
         {/* 操作按钮 */}
         {(config.showHeart || config.showCheckCircle) && (
-          <div className='absolute bottom-3 right-3 flex gap-3 opacity-0 translate-y-2 transition-all duration-300 ease-in-out group-hover:opacity-100 group-hover:translate-y-0'>
+          <div className='absolute bottom-3 right-3 z-10 flex gap-3 opacity-0 translate-y-2 transition-all duration-300 ease-in-out group-hover:opacity-100 group-hover:translate-y-0'>
             {config.showCheckCircle && (
-              <CheckCircle
+              <button
+                type='button'
+                aria-label='删除播放记录'
                 onClick={handleDeleteRecord}
-                size={20}
-                className='text-white transition-all duration-300 ease-out hover:stroke-green-500 hover:scale-[1.1]'
-              />
+              >
+                <CheckCircle
+                  size={20}
+                  className='text-white transition-all duration-300 ease-out hover:stroke-green-500 hover:scale-[1.1]'
+                />
+              </button>
             )}
             {config.showHeart && (
-              <Heart
+              <button
+                type='button'
+                aria-label={favorited ? '取消收藏' : '收藏'}
                 onClick={handleToggleFavorite}
-                size={20}
-                className={`transition-all duration-300 ease-out ${
-                  favorited
-                    ? 'fill-red-600 stroke-red-600'
-                    : 'fill-transparent stroke-white hover:stroke-red-400'
-                } hover:scale-[1.1]`}
-              />
+              >
+                <Heart
+                  size={20}
+                  className={`transition-all duration-300 ease-out ${
+                    favorited
+                      ? 'fill-red-600 stroke-red-600'
+                      : 'fill-transparent stroke-white hover:stroke-red-400'
+                  } hover:scale-[1.1]`}
+                />
+              </button>
             )}
           </div>
         )}
@@ -434,14 +454,20 @@ export default function VideoCard({
           actualDoubanId &&
           !actualDoubanId.startsWith('tmdb:') && (
             <a
-              href={actualDoubanId.startsWith('bgm:')
-                ? `https://bgm.tv/subject/${actualDoubanId.slice(4)}`
-                : `https://movie.douban.com/subject/${actualDoubanId}`}
-              aria-label={actualDoubanId.startsWith('bgm:') ? '查看 Bangumi 条目' : '查看豆瓣条目'}
+              href={
+                actualDoubanId.startsWith('bgm:')
+                  ? `https://bgm.tv/subject/${actualDoubanId.slice(4)}`
+                  : `https://movie.douban.com/subject/${actualDoubanId}`
+              }
+              aria-label={
+                actualDoubanId.startsWith('bgm:')
+                  ? '查看 Bangumi 条目'
+                  : '查看豆瓣条目'
+              }
               target='_blank'
               rel='noopener noreferrer'
               onClick={(e) => e.stopPropagation()}
-              className='absolute top-2 left-2 opacity-0 -translate-x-2 transition-all duration-300 ease-in-out delay-100 group-hover:opacity-100 group-hover:translate-x-0'
+              className='absolute top-2 left-2 z-10 opacity-0 -translate-x-2 transition-all duration-300 ease-in-out delay-100 group-hover:opacity-100 group-hover:translate-x-0'
             >
               <div className='bg-green-500 text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-green-600 hover:scale-[1.1] transition-all duration-300 ease-out'>
                 <Link size={16} />
@@ -462,16 +488,18 @@ export default function VideoCard({
 
       {/* 标题与来源 */}
       <div className='mt-2 text-center'>
-        <div className='relative'>
-          <span className='block text-sm font-semibold truncate text-gray-900 dark:text-gray-100 transition-colors duration-300 ease-in-out group-hover:text-green-600 dark:group-hover:text-green-400 peer'>
-            {displayTitle}
-          </span>
-          {/* 自定义 tooltip */}
-          <div className='absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-3 py-1 bg-gray-800 text-white text-xs rounded-md shadow-lg opacity-0 invisible peer-hover:opacity-100 peer-hover:visible transition-all duration-200 ease-out delay-100 whitespace-nowrap pointer-events-none'>
-            {displayTitle}
-            <div className='absolute top-full left-1/2 transform -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-gray-800'></div>
-          </div>
-        </div>
+        {/* 链接覆盖整张卡片，独立操作按钮和详情链接位于上层。 */}
+        {playHref ? (
+          <NextLink
+            href={playHref}
+            prefetch={false}
+            className='block after:absolute after:inset-0 after:z-[1] after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-green-500'
+          >
+            {titleContent}
+          </NextLink>
+        ) : (
+          titleContent
+        )}
         {config.showSourceName && source_name && (
           <span className='block text-xs text-gray-500 dark:text-gray-400 mt-1'>
             <span className='inline-block border rounded px-2 py-0.5 border-gray-500/60 dark:border-gray-400/60 transition-all duration-300 ease-in-out group-hover:border-green-500/60 group-hover:text-green-600 dark:group-hover:text-green-400'>
