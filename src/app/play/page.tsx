@@ -21,6 +21,13 @@ import {
   saveSkipConfig,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import {
+  addPlaybackAlternative,
+  clearPlaybackAlternative,
+  playbackStatus,
+  shouldUseNativeHls,
+  supportsNativeHls,
+} from '@/lib/hls-playback';
 import { loadPlaybackSources } from '@/lib/playback-sources';
 import { SearchResult } from '@/lib/types';
 import { getVideoResolutionFromM3u8 } from '@/lib/utils';
@@ -132,6 +139,22 @@ function PlayPageClient() {
 
   // 视频播放地址
   const [videoUrl, setVideoUrl] = useState('');
+
+  const [preferNative, setPreferNative] = useState(false);
+  const [nativeSupported] = useState(
+    () =>
+      typeof document !== 'undefined' &&
+      supportsNativeHls(document.createElement('video'))
+  );
+  const [hlsJsSupported] = useState(() => Hls.isSupported());
+  const [castStatus, setCastStatus] = useState('');
+  const hlsIssue = useRef('');
+  const isHlsUrl = /\.m3u8(?:[?#]|$)/i.test(videoUrl);
+  const nativeMode = shouldUseNativeHls(
+    nativeSupported,
+    hlsJsSupported,
+    preferNative
+  );
 
   // 总集数
   const totalEpisodes = detail?.episodes?.length || 0;
@@ -405,27 +428,32 @@ function PlayPageClient() {
     }
   };
 
-  const ensureVideoSource = (video: HTMLVideoElement | null, url: string) => {
-    if (!video || !url) return;
-    const sources = Array.from(video.getElementsByTagName('source'));
-    const existed = sources.some((s) => s.src === url);
-    if (!existed) {
-      // 移除旧的 source，保持唯一
-      sources.forEach((s) => s.remove());
-      const sourceEl = document.createElement('source');
-      sourceEl.src = url;
-      video.appendChild(sourceEl);
-    }
+  function destroyPlayer() {
+    const player = artPlayerRef.current;
+    if (!player) return;
+    clearPlaybackAlternative(player.video);
+    player.video.hls?.destroy();
+    player.destroy();
+    artPlayerRef.current = null;
+  }
 
-    // 始终允许远程播放（AirPlay / Cast）
-    video.disableRemotePlayback = false;
-    // 如果曾经有禁用属性，移除之
-    if (video.hasAttribute('disableRemotePlayback')) {
-      video.removeAttribute('disableRemotePlayback');
-    }
-  };
+  function refreshCastStatus() {
+    const video = artPlayerRef.current?.video;
+    setCastStatus(
+      video
+        ? [playbackStatus(video), hlsIssue.current].filter(Boolean).join(' · ')
+        : '播放器准备中'
+    );
+  }
 
-  // 去广告相关函数
+  function switchPlaybackMode() {
+    const player = artPlayerRef.current;
+    if (player?.currentTime > 0) resumeTimeRef.current = player.currentTime;
+    destroyPlayer();
+    setCastStatus('');
+    setPreferNative(!preferNative);
+  }
+
   function filterAdsFromM3U8(m3u8Content: string): string {
     if (!m3u8Content) return '';
 
@@ -1113,7 +1141,8 @@ function PlayPageClient() {
       setError('视频地址无效');
       return;
     }
-    console.log(videoUrl);
+    setCastStatus('');
+    hlsIssue.current = '';
 
     // 检测是否为WebKit浏览器
     const isWebkit =
@@ -1122,29 +1151,21 @@ function PlayPageClient() {
 
     // 非WebKit浏览器且播放器已存在，使用switch方法切换
     if (!isWebkit && artPlayerRef.current) {
+      const previous = artPlayerRef.current.video;
+      clearPlaybackAlternative(previous);
+      if (!isHlsUrl && previous.hls) {
+        previous.hls.destroy();
+        previous.hls = undefined;
+      }
       artPlayerRef.current.switch = videoUrl;
       artPlayerRef.current.title = `${videoTitle} - 第${
         currentEpisodeIndex + 1
       }集`;
       artPlayerRef.current.poster = videoCover;
-      if (artPlayerRef.current?.video) {
-        ensureVideoSource(
-          artPlayerRef.current.video as HTMLVideoElement,
-          videoUrl
-        );
-      }
       return;
     }
 
-    // WebKit浏览器或首次创建：销毁之前的播放器实例并创建新的
-    if (artPlayerRef.current) {
-      if (artPlayerRef.current.video && artPlayerRef.current.video.hls) {
-        artPlayerRef.current.video.hls.destroy();
-      }
-      // 销毁播放器实例
-      artPlayerRef.current.destroy();
-      artPlayerRef.current = null;
-    }
+    destroyPlayer();
 
     try {
       // 创建新的播放器实例
@@ -1188,14 +1209,17 @@ function PlayPageClient() {
         // HLS 支持配置
         customType: {
           m3u8: function (video: HTMLVideoElement, url: string) {
-            if (!Hls) {
-              console.error('HLS.js 未加载');
+            // Artplayer 异步调用 customType，换源/销毁后不要重新挂载旧实例。
+            if (video !== artPlayerRef.current?.video) return;
+            clearPlaybackAlternative(video);
+            video.hls?.destroy();
+            video.hls = undefined;
+            if (nativeMode) {
+              video.disableRemotePlayback = false;
+              video.src = url;
               return;
             }
 
-            if (video.hls) {
-              video.hls.destroy();
-            }
             const hls = new Hls({
               debug: false, // 关闭日志
               enableWorker: true, // WebWorker 解码，降低主线程压力
@@ -1212,14 +1236,26 @@ function PlayPageClient() {
                 : Hls.DefaultConfig.loader,
             });
 
+            video.hls = hls;
+            // 包括 recoverMediaError 重新挂载的情况。
+            hls.on(Hls.Events.MEDIA_ATTACHING, () => {
+              addPlaybackAlternative(video, url);
+            });
             hls.loadSource(url);
             hls.attachMedia(video);
-            video.hls = hls;
 
-            ensureVideoSource(video, url);
-
-            hls.on(Hls.Events.ERROR, function (event: any, data: any) {
-              console.error('HLS Error:', event, data);
+            hls.on(Hls.Events.FRAG_BUFFERED, () => {
+              hlsIssue.current = '';
+            });
+            hls.on(Hls.Events.ERROR, (_, data) => {
+              console.error('HLS Error:', data.type, data.details);
+              const status = data.response?.code;
+              hlsIssue.current =
+                data.type === Hls.ErrorTypes.NETWORK_ERROR
+                  ? 'HLS 网络错误' + (status ? ' HTTP ' + status : '')
+                  : data.type === Hls.ErrorTypes.MEDIA_ERROR
+                  ? 'HLS 媒体错误'
+                  : 'HLS 加载异常';
               if (data.fatal) {
                 switch (data.type) {
                   case Hls.ErrorTypes.NETWORK_ERROR:
@@ -1247,21 +1283,19 @@ function PlayPageClient() {
           {
             html: '去广告',
             icon: '<text x="50%" y="50%" font-size="20" font-weight="bold" text-anchor="middle" dominant-baseline="middle" fill="#ffffff">AD</text>',
-            tooltip: blockAdEnabled ? '已开启' : '已关闭',
+            tooltip: nativeMode
+              ? '原生播放不适用'
+              : blockAdEnabled
+              ? '已开启'
+              : '已关闭',
             onClick() {
+              if (nativeMode) return '原生播放不适用';
               const newVal = !blockAdEnabled;
               try {
                 localStorage.setItem('enable_blockad', String(newVal));
                 if (artPlayerRef.current) {
                   resumeTimeRef.current = artPlayerRef.current.currentTime;
-                  if (
-                    artPlayerRef.current.video &&
-                    artPlayerRef.current.video.hls
-                  ) {
-                    artPlayerRef.current.video.hls.destroy();
-                  }
-                  artPlayerRef.current.destroy();
-                  artPlayerRef.current = null;
+                  destroyPlayer();
                 }
                 setBlockAdEnabled(newVal);
               } catch (_) {
@@ -1366,7 +1400,9 @@ function PlayPageClient() {
       });
 
       // 监听视频可播放事件，这时恢复播放进度更可靠
-      artPlayerRef.current.on('video:canplay', () => {
+      const player = artPlayerRef.current;
+      player.on('video:canplay', () => {
+        if (artPlayerRef.current !== player) return;
         // 若存在需要恢复的播放进度，则跳转
         if (resumeTimeRef.current && resumeTimeRef.current > 0) {
           try {
@@ -1384,6 +1420,7 @@ function PlayPageClient() {
         resumeTimeRef.current = null;
 
         setTimeout(() => {
+          if (artPlayerRef.current !== player) return;
           if (
             Math.abs(artPlayerRef.current.volume - lastVolumeRef.current) > 0.01
           ) {
@@ -1449,10 +1486,7 @@ function PlayPageClient() {
       });
 
       artPlayerRef.current.on('error', (err: any) => {
-        console.error('播放器错误:', err);
-        if (artPlayerRef.current.currentTime > 0) {
-          return;
-        }
+        console.error('播放器错误:', err?.type);
       });
 
       // 监听视频播放结束事件，自动播放下一集
@@ -1484,27 +1518,13 @@ function PlayPageClient() {
       artPlayerRef.current.on('pause', () => {
         saveCurrentPlayProgress();
       });
-
-      if (artPlayerRef.current?.video) {
-        ensureVideoSource(
-          artPlayerRef.current.video as HTMLVideoElement,
-          videoUrl
-        );
-      }
     } catch (err) {
       console.error('创建播放器失败:', err);
       setError('播放器初始化失败');
     }
-  }, [Artplayer, Hls, videoUrl, loading, blockAdEnabled]);
+  }, [Artplayer, Hls, videoUrl, loading, blockAdEnabled, preferNative]);
 
-  // 当组件卸载时清理定时器
-  useEffect(() => {
-    return () => {
-      if (saveIntervalRef.current) {
-        clearInterval(saveIntervalRef.current);
-      }
-    };
-  }, []);
+  useEffect(() => () => destroyPlayer(), []);
 
   if (loading) {
     return (
@@ -1680,6 +1700,39 @@ function PlayPageClient() {
             )}
           </h1>
         </div>
+        {isHlsUrl && nativeSupported && (
+          <details
+            className='text-sm text-gray-600 dark:text-gray-300'
+            onToggle={(event) => {
+              if (event.currentTarget.open) refreshCastStatus();
+            }}
+          >
+            <summary className='cursor-pointer'>投屏诊断</summary>
+            <div className='mt-2 space-y-2 rounded-lg bg-gray-100 p-3 dark:bg-gray-800'>
+              <p>
+                {nativeMode ? '原生 HLS' : 'HLS.js'} ·{' '}
+                {castStatus || '请刷新状态'}
+              </p>
+              <p>
+                投屏前可切换播放方式，仅本页生效。原生模式不执行网页去广告。浏览器可能无法检测夸克等应用的投屏。
+              </p>
+              <div className='flex flex-wrap gap-4'>
+                {hlsJsSupported && (
+                  <button
+                    type='button'
+                    className='text-green-700 dark:text-green-400'
+                    onClick={switchPlaybackMode}
+                  >
+                    {nativeMode ? '切回 HLS.js' : '切换到原生 HLS'}
+                  </button>
+                )}
+                <button type='button' onClick={refreshCastStatus}>
+                  刷新状态
+                </button>
+              </div>
+            </div>
+          </details>
+        )}
         {/* 第二行：播放器和选集 */}
         <div className='space-y-2'>
           {/* 折叠控制 - 仅在 lg 及以上屏幕显示 */}

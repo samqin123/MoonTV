@@ -146,7 +146,7 @@ export async function getVideoResolutionFromM3u8(m3u8Url: string): Promise<{
 
       // 监听hls.js错误
       hls.on(Hls.Events.ERROR, (event: any, data: any) => {
-        console.error('HLS错误:', data);
+        console.error('HLS错误:', data.type, data.details);
         if (data.fatal) {
           clearTimeout(timeout);
           hls.destroy();

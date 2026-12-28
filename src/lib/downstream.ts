@@ -34,6 +34,21 @@ async function fetchSearchPage(url: string, signal?: AbortSignal) {
   }
 }
 
+// 播放列表可能带限时签名。保留原始查询串，遇到集数或线路分隔符结束。
+const hlsPattern = /https?:\/\/[^"'<>\s#]+?\.m3u8(?:\?[^"'<>\s#]*)?/gi;
+const labeledHlsPattern = new RegExp('\\$' + hlsPattern.source, 'gi');
+
+function playlistLinks(text: string, requireLabel = true) {
+  const links = new Set<string>();
+  const pattern = requireLabel ? labeledHlsPattern : hlsPattern;
+  for (const line of text.split('$$$')) {
+    for (const match of line.match(pattern) || []) {
+      links.add(requireLabel ? match.slice(1) : match);
+    }
+  }
+  return Array.from(links);
+}
+
 export async function searchFromApi(
   apiSite: ApiSite,
   query: string,
@@ -56,27 +71,12 @@ export async function searchFromApi(
     }
     // 处理第一页结果
     const results = data.list.map((item: ApiSearchItem) => {
-      let episodes: string[] = [];
-
-      // 使用正则表达式从 vod_play_url 提取 m3u8 链接
-      if (item.vod_play_url) {
-        const m3u8Regex = /\$(https?:\/\/[^"'\s]+?\.m3u8)/g;
-        // 先用 $$$ 分割
-        const vod_play_url_array = item.vod_play_url.split('$$$');
-        // 对每个分片做匹配，取匹配到最多的作为结果
-        vod_play_url_array.forEach((url: string) => {
-          const matches = url.match(m3u8Regex) || [];
-          if (matches.length > episodes.length) {
-            episodes = matches;
-          }
-        });
-      }
-
-      episodes = Array.from(new Set(episodes)).map((link: string) => {
-        link = link.substring(1); // 去掉开头的 $
-        const parenIndex = link.indexOf('(');
-        return parenIndex > 0 ? link.substring(0, parenIndex) : link;
-      });
+      const episodes = (item.vod_play_url || '')
+        .split('$$$')
+        .reduce<string[]>((best, line) => {
+          const links = playlistLinks(line);
+          return links.length > best.length ? links : best;
+        }, []);
 
       return {
         id: item.vod_id.toString(),
@@ -123,19 +123,7 @@ export async function searchFromApi(
               return [];
 
             return pageData.list.map((item: ApiSearchItem) => {
-              let episodes: string[] = [];
-
-              // 使用正则表达式从 vod_play_url 提取 m3u8 链接
-              if (item.vod_play_url) {
-                const m3u8Regex = /\$(https?:\/\/[^"'\s]+?\.m3u8)/g;
-                episodes = item.vod_play_url.match(m3u8Regex) || [];
-              }
-
-              episodes = Array.from(new Set(episodes)).map((link: string) => {
-                link = link.substring(1); // 去掉开头的 $
-                const parenIndex = link.indexOf('(');
-                return parenIndex > 0 ? link.substring(0, parenIndex) : link;
-              });
+              const episodes = playlistLinks(item.vod_play_url || '');
 
               return {
                 id: item.vod_id.toString(),
@@ -178,9 +166,6 @@ export async function searchFromApi(
     return [];
   }
 }
-
-// 匹配 m3u8 链接的正则
-const M3U8_PATTERN = /(https?:\/\/[^"'\s]+?\.m3u8)/g;
 
 export async function getDetailFromApi(
   apiSite: ApiSite,
@@ -228,8 +213,8 @@ export async function getDetailFromApi(
       const episodeList = mainSource.split('#');
       episodes = episodeList
         .map((ep: string) => {
-          const parts = ep.split('$');
-          return parts.length > 1 ? parts[1] : '';
+          const separator = ep.indexOf('$');
+          return separator < 0 ? '' : ep.slice(separator + 1);
         })
         .filter(
           (url: string) =>
@@ -240,8 +225,10 @@ export async function getDetailFromApi(
 
   // 如果播放源为空，则尝试从内容中解析 m3u8
   if (episodes.length === 0 && videoDetail.vod_content) {
-    const matches = videoDetail.vod_content.match(M3U8_PATTERN) || [];
-    episodes = matches.map((link: string) => link.replace(/^\$/, ''));
+    episodes = playlistLinks(
+      videoDetail.vod_content.replace(/&amp;/g, '&'),
+      false
+    );
   }
 
   return {
@@ -282,25 +269,14 @@ async function handleSpecialSourceDetail(
   }
 
   const html = await response.text();
-  let matches: string[] = [];
-
-  if (apiSite.key === 'ffzy') {
-    const ffzyPattern =
-      /\$(https?:\/\/[^"'\s]+?\/\d{8}\/\d+_[a-f0-9]+\/index\.m3u8)/g;
-    matches = html.match(ffzyPattern) || [];
-  }
-
-  if (matches.length === 0) {
-    const generalPattern = /\$(https?:\/\/[^"'\s]+?\.m3u8)/g;
-    matches = html.match(generalPattern) || [];
-  }
-
-  // 去重并清理链接前缀
-  matches = Array.from(new Set(matches)).map((link: string) => {
-    link = link.substring(1); // 去掉开头的 $
-    const parenIndex = link.indexOf('(');
-    return parenIndex > 0 ? link.substring(0, parenIndex) : link;
-  });
+  const links = playlistLinks(html.replace(/&amp;/g, '&'));
+  const preferred =
+    apiSite.key === 'ffzy'
+      ? links.filter((link) =>
+          /\/\d{8}\/\d+_[a-f0-9]+\/index\.m3u8(?:\?|$)/.test(link)
+        )
+      : [];
+  const matches = preferred.length ? preferred : links;
 
   // 提取标题
   const titleMatch = html.match(/<h1[^>]*>([^<]+)<\/h1>/);
