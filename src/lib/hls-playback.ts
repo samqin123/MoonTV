@@ -112,12 +112,17 @@ export function playbackStatus(video: HTMLVideoElement) {
   const remote = video.disableRemotePlayback
     ? '远程播放受限'
     : wireless
-    ? '浏览器已连接'
+    ? '浏览器报告已连接'
+    : media.remote?.state === 'connecting'
+    ? '浏览器正在连接'
     : '浏览器未报告连接';
   const alternative = video.querySelector('source[data-moon-hls]')
     ? '有 HLS 备选地址'
     : '';
-  const error = video.error ? '媒体错误 ' + video.error.code : '';
+  const error =
+    video.error && Number.isInteger(video.error.code)
+      ? '媒体错误 ' + video.error.code
+      : '';
   const { buffered, currentTime } = video;
   let seconds = 0;
   for (let i = 0; i < buffered.length; i++) {
@@ -126,7 +131,5 @@ export function playbackStatus(video: HTMLVideoElement) {
       break;
     }
   }
-  return [kind, alternative, remote, '网页缓冲 ' + seconds + ' 秒', error]
-    .filter(Boolean)
-    .join(' · ');
+  return { kind, alternative, remote, wireless, seconds, error };
 }

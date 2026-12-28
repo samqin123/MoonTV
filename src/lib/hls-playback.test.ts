@@ -117,9 +117,14 @@ it('常规 MSE 不覆盖 src，诊断只显示状态，不暴露地址或媒体�
   Object.defineProperty(video, 'webkitCurrentPlaybackTargetIsWireless', {
     value: true,
   });
-  expect(playbackStatus(video)).toBe(
-    '本机 blob · 有 HLS 备选地址 · 浏览器已连接 · 网页缓冲 0 秒 · 媒体错误 4'
-  );
+  expect(playbackStatus(video)).toEqual({
+    kind: '本机 blob',
+    alternative: '有 HLS 备选地址',
+    remote: '浏览器报告已连接',
+    wireless: true,
+    seconds: 0,
+    error: '媒体错误 4',
+  });
 });
 
 it('网页缓冲只统计当前连续区间，不包含跳转前后断开的分片', () => {
@@ -132,5 +137,5 @@ it('网页缓冲只统计当前连续区间，不包含跳转前后断开的分�
       end: (i: number) => [3, 14.7, 38][i],
     },
   });
-  expect(playbackStatus(video)).toContain('网页缓冲 3 秒');
+  expect(playbackStatus(video).seconds).toBe(3);
 });

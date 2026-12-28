@@ -1,0 +1,149 @@
+.panel {
+  position: absolute;
+  z-index: 95;
+  top: 10px;
+  right: 10px;
+  width: min(368px, calc(100% - 20px));
+  max-height: calc(100% - 70px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(203, 224, 255, 0.19);
+  border-radius: 14px;
+  background: rgba(9, 17, 28, 0.86);
+  box-shadow: 0 8px 30px #0004;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  color: #f5f9ff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  text-shadow: none;
+  cursor: default;
+  container-type: inline-size;
+}
+.panel header,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.panel header {
+  padding: 4px 6px 3px 13px;
+  border-bottom: 1px solid #ffffff17;
+}
+.panel header strong {
+  font-size: 14px;
+}
+.panel header svg {
+  fill: none;
+}
+.panel header > svg,
+.panel .speed {
+  color: #63efab;
+}
+.status,
+.live {
+  padding: 2px 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 16px;
+  margin-right: auto;
+  background: #ffffff14;
+}
+.live {
+  background: #25cb7b24;
+  color: #75f3b5;
+}
+.panel header button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: #e0e8f4;
+  border-radius: 8px;
+  cursor: pointer !important;
+}
+.panel button:hover,
+.panel button:focus-visible {
+  background: #ffffff20;
+}
+.body {
+  padding: 9px 13px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.row {
+  font-size: 11px;
+  justify-content: space-between;
+  color: #c6d3e5;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.panel dl {
+  display: grid;
+  grid-template-columns: 1.1fr 0.84fr 1.17fr;
+  margin: 9px 0 7px;
+  padding: 9px 0;
+  border-radius: 9px;
+  background: #cde3ff0e;
+}
+.panel dl div {
+  text-align: center;
+  align-self: center;
+}
+.panel dl div + div {
+  border-left: 1px solid #ffffff1c;
+}
+.panel dt,
+.panel small {
+  font-size: 11px;
+  color: #bccbdd;
+  font-weight: 400;
+}
+.panel dd {
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  line-height: 23px;
+}
+.panel .unknown {
+  font-size: 13px;
+  color: #d4ddea;
+}
+.panel details {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid #ffffff17;
+  color: #bdcce0;
+}
+.panel summary {
+  cursor: pointer !important;
+}
+.panel p {
+  margin-top: 6px;
+}
+.panel .warning {
+  color: #ffd29d;
+}
+.panel textarea {
+  width: 100%;
+  color: white;
+  background: #0006;
+  user-select: text;
+}
+@container (max-width: 305px) {
+  .panel dd {
+    font-size: 13px;
+  }
+  .panel small {
+    font-size: 10px;
+  }
+  .panel header {
+    gap: 4px;
+  }
+  .body {
+    padding-inline: 8px;
+  }
+}
