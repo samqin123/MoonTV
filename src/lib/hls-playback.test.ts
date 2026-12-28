@@ -2,19 +2,83 @@ import {
   addPlaybackAlternative,
   clearPlaybackAlternative,
   playbackStatus,
-  shouldUseNativeHls,
+  readPlayerEngine,
+  resolvePlayerEngine,
+  savePlayerEngine,
   supportsNativeHls,
+  watchNativeStartup,
 } from './hls-playback';
 
-it('原生模式需要浏览器支持，默认保留 HLS.js，缺少 MSE 时自动使用原生 HLS', () => {
+afterEach(() => {
+  jest.restoreAllMocks();
+  localStorage.clear();
+});
+
+it('首次优先原生，手选 HLS.js 和切回原生都能记住', () => {
+  expect(readPlayerEngine()).toBe('native');
+  expect(resolvePlayerEngine(true, true, readPlayerEngine(), false)?.mode).toBe(
+    'native'
+  );
+  expect(savePlayerEngine('hlsjs')).toBe(true);
+  expect(resolvePlayerEngine(true, true, readPlayerEngine(), false)?.mode).toBe(
+    'hlsjs'
+  );
+  savePlayerEngine('native');
+  expect(readPlayerEngine()).toBe('native');
+});
+
+it('浏览器禁用存储时仍能读取安全默认值并提示保存失败', () => {
+  jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('denied');
+  });
+  jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('denied');
+  });
+  expect(readPlayerEngine()).toBe('native');
+  expect(savePlayerEngine('hlsjs')).toBe(false);
+});
+
+it('能力不足时选可用引擎并说明原因，临时回退不覆盖偏好', () => {
   const video = document.createElement('video');
   video.canPlayType = (mime) =>
     mime === 'application/x-mpegURL' ? 'maybe' : '';
   expect(supportsNativeHls(video)).toBe(true);
-  expect(shouldUseNativeHls(true, true, false)).toBe(false);
-  expect(shouldUseNativeHls(true, true, true)).toBe(true);
-  expect(shouldUseNativeHls(true, false, false)).toBe(true);
-  expect(shouldUseNativeHls(false, true, true)).toBe(false);
+  expect(resolvePlayerEngine(true, false, 'hlsjs', false)).toEqual({
+    mode: 'native',
+    reason: '浏览器不支持 HLS.js',
+  });
+  expect(resolvePlayerEngine(false, true, 'native', false)).toEqual({
+    mode: 'hlsjs',
+    reason: '浏览器不支持原生 HLS',
+  });
+  expect(resolvePlayerEngine(false, false, 'native', false)).toBeNull();
+  expect(resolvePlayerEngine(true, true, 'native', true)?.mode).toBe('hlsjs');
+  expect(readPlayerEngine()).toBe('native');
+});
+
+it('原生启动失败只回退一次，已播放、主动中止、投屏和释放后不拦截错误', () => {
+  const video = document.createElement('video');
+  const fallback = jest.fn();
+  const error = { code: 1 };
+  Object.defineProperty(video, 'error', { value: error });
+  const remote = { state: 'disconnected' };
+  Object.defineProperty(video, 'remote', { value: remote });
+  const fail = () => video.dispatchEvent(new Event('error'));
+  watchNativeStartup(video, fallback);
+  fail();
+  error.code = 4;
+  remote.state = 'connected';
+  fail();
+  remote.state = 'disconnected';
+  video.dispatchEvent(new Event('canplay'));
+  fail();
+  watchNativeStartup(video, fallback)();
+  fail();
+  expect(fallback).not.toHaveBeenCalled();
+  watchNativeStartup(video, fallback);
+  fail();
+  fail();
+  expect(fallback).toHaveBeenCalledTimes(1);
 });
 
 it('保留 ManagedMediaSource 的首个 blob，换集或重新挂载只更新备选地址', () => {

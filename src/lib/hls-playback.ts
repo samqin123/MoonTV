@@ -6,12 +6,75 @@ export function supportsNativeHls(video: HTMLVideoElement) {
   );
 }
 
-export function shouldUseNativeHls(
+export type PlayerEngine = 'native' | 'hlsjs';
+const preferenceKey = 'moontv.playerEngine';
+
+export function readPlayerEngine(): PlayerEngine {
+  try {
+    return localStorage.getItem(preferenceKey) === 'hlsjs' ? 'hlsjs' : 'native';
+  } catch {
+    return 'native';
+  }
+}
+
+export function savePlayerEngine(engine: PlayerEngine) {
+  try {
+    localStorage.setItem(preferenceKey, engine);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resolvePlayerEngine(
   nativeSupported: boolean,
   hlsJsSupported: boolean,
-  preferNative: boolean
+  preference: PlayerEngine,
+  nativeFailed: boolean
 ) {
-  return nativeSupported && (preferNative || !hlsJsSupported);
+  if (!nativeSupported && !hlsJsSupported) return null;
+  if (!nativeSupported)
+    return { mode: 'hlsjs', reason: '浏览器不支持原生 HLS' } as const;
+  if (!hlsJsSupported)
+    return { mode: 'native', reason: '浏览器不支持 HLS.js' } as const;
+  if (nativeFailed)
+    return {
+      mode: 'hlsjs',
+      reason: '当前视频原生加载失败，已自动回退',
+    } as const;
+  return { mode: preference, reason: '' };
+}
+
+// 有些浏览器声明支持 HLS，却无法加载某条播放列表。仅接管首次可播放前
+// 的真实加载错误，避免与 Artplayer 的自动重试竞争，也不干预 AirPlay 交接。
+export function watchNativeStartup(
+  video: HTMLVideoElement,
+  fallback: () => void
+) {
+  const cleanup = () => {
+    video.removeEventListener('error', onError, true);
+    video.removeEventListener('canplay', cleanup);
+  };
+  function onError(event: Event) {
+    if (
+      event.target !== video ||
+      ![2, 3, 4].includes(video.error?.code ?? 0) ||
+      (
+        video as HTMLVideoElement & {
+          webkitCurrentPlaybackTargetIsWireless?: boolean;
+        }
+      ).webkitCurrentPlaybackTargetIsWireless ||
+      video.remote?.state === 'connected' ||
+      video.remote?.state === 'connecting'
+    )
+      return;
+    cleanup();
+    event.stopImmediatePropagation();
+    fallback();
+  }
+  video.addEventListener('error', onError, true);
+  video.addEventListener('canplay', cleanup);
+  return cleanup;
 }
 
 export function clearPlaybackAlternative(video: HTMLVideoElement) {

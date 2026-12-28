@@ -25,8 +25,12 @@ import {
   addPlaybackAlternative,
   clearPlaybackAlternative,
   playbackStatus,
-  shouldUseNativeHls,
+  PlayerEngine,
+  readPlayerEngine,
+  resolvePlayerEngine,
+  savePlayerEngine,
   supportsNativeHls,
+  watchNativeStartup,
 } from '@/lib/hls-playback';
 import { loadPlaybackSources } from '@/lib/playback-sources';
 import { SearchResult } from '@/lib/types';
@@ -140,7 +144,17 @@ function PlayPageClient() {
   // 视频播放地址
   const [videoUrl, setVideoUrl] = useState('');
 
-  const [preferNative, setPreferNative] = useState(false);
+  const [preference, setPreference] = useState(readPlayerEngine);
+  const [savedPreference, setSavedPreference] = useState(true);
+  const [failedUrl, setFailedUrl] = useState('');
+  const cancelNativeWatch = useRef<(() => void) | null>(null);
+  const switching = useRef<{
+    paused: boolean;
+    muted: boolean;
+    rate: number;
+    volume: number;
+  } | null>(null);
+  const activeMode = useRef('');
   const [nativeSupported] = useState(
     () =>
       typeof document !== 'undefined' &&
@@ -149,12 +163,16 @@ function PlayPageClient() {
   const [hlsJsSupported] = useState(() => Hls.isSupported());
   const [castStatus, setCastStatus] = useState('');
   const hlsIssue = useRef('');
-  const isHlsUrl = /\.m3u8(?:[?#]|$)/i.test(videoUrl);
-  const nativeMode = shouldUseNativeHls(
+  const isHlsUrl = /\.m3u8$/i.test(videoUrl.split(/[?#]/)[0]);
+  const engine = resolvePlayerEngine(
     nativeSupported,
     hlsJsSupported,
-    preferNative
+    preference,
+    videoUrl === failedUrl
   );
+  const mode = isHlsUrl ? engine?.mode : 'direct';
+  const nativeMode = mode === 'native';
+  const modeLabel = nativeMode ? '原生内置' : 'HLS.js';
 
   // 总集数
   const totalEpisodes = detail?.episodes?.length || 0;
@@ -429,6 +447,8 @@ function PlayPageClient() {
   };
 
   function destroyPlayer() {
+    cancelNativeWatch.current?.();
+    cancelNativeWatch.current = null;
     const player = artPlayerRef.current;
     if (!player) return;
     clearPlaybackAlternative(player.video);
@@ -446,12 +466,55 @@ function PlayPageClient() {
     );
   }
 
-  function switchPlaybackMode() {
+  function preparePlayerSwitch(startupFailed = false) {
     const player = artPlayerRef.current;
-    if (player?.currentTime > 0) resumeTimeRef.current = player.currentTime;
+    if (!player) return;
+    const video: HTMLVideoElement = player.video;
+    switching.current = {
+      paused: startupFailed ? !video.autoplay : video.paused,
+      muted: video.muted,
+      rate: video.playbackRate,
+      volume: video.volume,
+    };
+    if (player.currentTime > 0) resumeTimeRef.current = player.currentTime;
     destroyPlayer();
     setCastStatus('');
-    setPreferNative(!preferNative);
+  }
+
+  function selectEngine(next: PlayerEngine) {
+    setSavedPreference(savePlayerEngine(next));
+    if (next !== mode) preparePlayerSwitch();
+    setFailedUrl('');
+    setPreference(next);
+  }
+
+  function playerSetting(): Artplayer['Setting'] {
+    const selector = [];
+    if (nativeSupported) {
+      selector.push({
+        html: hlsJsSupported ? '原生内置' : '原生内置（不支持 HLS.js）',
+        engine: 'native',
+        default: nativeMode,
+      });
+    }
+    if (hlsJsSupported) {
+      selector.push({
+        html: nativeSupported ? 'HLS.js' : 'HLS.js（不支持原生）',
+        engine: 'hlsjs',
+        default: !nativeMode,
+      });
+    }
+    return {
+      name: 'player-engine',
+      html: '播放器',
+      icon: '<svg width="20" height="20" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 3h16a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm0 2a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1Zm6 3 6 3.5-6 3.5Z"/></svg>',
+      tooltip: modeLabel,
+      selector,
+      onSelect(item) {
+        selectEngine(item.engine);
+        return item.engine === 'native' ? '原生内置' : 'HLS.js';
+      },
+    };
   }
 
   function filterAdsFromM3U8(m3u8Content: string): string {
@@ -1141,6 +1204,12 @@ function PlayPageClient() {
       setError('视频地址无效');
       return;
     }
+    if (!mode) {
+      destroyPlayer();
+      setError('此浏览器不支持原生 HLS 或 HLS.js，请更换浏览器。');
+      return;
+    }
+    if (failedUrl && failedUrl !== videoUrl) setFailedUrl('');
     setCastStatus('');
     hlsIssue.current = '';
 
@@ -1150,8 +1219,9 @@ function PlayPageClient() {
       typeof (window as any).webkitConvertPointFromNodeToPage === 'function';
 
     // 非WebKit浏览器且播放器已存在，使用switch方法切换
-    if (!isWebkit && artPlayerRef.current) {
+    if (!isWebkit && artPlayerRef.current && activeMode.current === mode) {
       const previous = artPlayerRef.current.video;
+      cancelNativeWatch.current?.();
       clearPlaybackAlternative(previous);
       if (!isHlsUrl && previous.hls) {
         previous.hls.destroy();
@@ -1166,6 +1236,9 @@ function PlayPageClient() {
     }
 
     destroyPlayer();
+    activeMode.current = mode;
+    const restore = switching.current;
+    switching.current = null;
 
     try {
       // 创建新的播放器实例
@@ -1178,8 +1251,8 @@ function PlayPageClient() {
         poster: videoCover,
         volume: 0.7,
         isLive: false,
-        muted: false,
-        autoplay: true,
+        muted: restore?.muted ?? false,
+        autoplay: !restore?.paused,
         pip: true,
         autoSize: false,
         autoMini: false,
@@ -1215,6 +1288,13 @@ function PlayPageClient() {
             video.hls?.destroy();
             video.hls = undefined;
             if (nativeMode) {
+              cancelNativeWatch.current?.();
+              if (hlsJsSupported) {
+                cancelNativeWatch.current = watchNativeStartup(video, () => {
+                  preparePlayerSwitch(true);
+                  setFailedUrl(url);
+                });
+              }
               video.disableRemotePlayback = false;
               video.src = url;
               return;
@@ -1280,22 +1360,23 @@ function PlayPageClient() {
             '<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MCIgaGVpZ2h0PSI1MCIgdmlld0JveD0iMCAwIDUwIDUwIj48cGF0aCBkPSJNMjUuMjUxIDYuNDYxYy0xMC4zMTggMC0xOC42ODMgOC4zNjUtMTguNjgzIDE4LjY4M2g0LjA2OGMwLTguMDcgNi41NDUtMTQuNjE1IDE0LjYxNS0xNC42MTVWNi40NjF6IiBmaWxsPSIjMDA5Njg4Ij48YW5pbWF0ZVRyYW5zZm9ybSBhdHRyaWJ1dGVOYW1lPSJ0cmFuc2Zvcm0iIGF0dHJpYnV0ZVR5cGU9IlhNTCIgZHVyPSIxcyIgZnJvbT0iMCAyNSAyNSIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIHRvPSIzNjAgMjUgMjUiIHR5cGU9InJvdGF0ZSIvPjwvcGF0aD48L3N2Zz4=">',
         },
         settings: [
+          ...(isHlsUrl ? [playerSetting()] : []),
           {
             html: '去广告',
             icon: '<text x="50%" y="50%" font-size="20" font-weight="bold" text-anchor="middle" dominant-baseline="middle" fill="#ffffff">AD</text>',
-            tooltip: nativeMode
-              ? '原生播放不适用'
-              : blockAdEnabled
-              ? '已开启'
-              : '已关闭',
+            tooltip:
+              mode !== 'hlsjs'
+                ? '原生播放不适用'
+                : blockAdEnabled
+                ? '已开启'
+                : '已关闭',
             onClick() {
-              if (nativeMode) return '原生播放不适用';
+              if (mode !== 'hlsjs') return '原生播放不适用';
               const newVal = !blockAdEnabled;
               try {
                 localStorage.setItem('enable_blockad', String(newVal));
                 if (artPlayerRef.current) {
-                  resumeTimeRef.current = artPlayerRef.current.currentTime;
-                  destroyPlayer();
+                  preparePlayerSwitch();
                 }
                 setBlockAdEnabled(newVal);
               } catch (_) {
@@ -1401,6 +1482,14 @@ function PlayPageClient() {
 
       // 监听视频可播放事件，这时恢复播放进度更可靠
       const player = artPlayerRef.current;
+      if (restore) {
+        player.once('video:loadedmetadata', () => {
+          if (artPlayerRef.current !== player) return;
+          player.volume = restore.volume;
+          player.playbackRate = restore.rate;
+          player.muted = restore.muted;
+        });
+      }
       player.on('video:canplay', () => {
         if (artPlayerRef.current !== player) return;
         // 若存在需要恢复的播放进度，则跳转
@@ -1522,7 +1611,7 @@ function PlayPageClient() {
       console.error('创建播放器失败:', err);
       setError('播放器初始化失败');
     }
-  }, [Artplayer, Hls, videoUrl, loading, blockAdEnabled, preferNative]);
+  }, [Artplayer, Hls, videoUrl, loading, blockAdEnabled, mode]);
 
   useEffect(() => () => destroyPlayer(), []);
 
@@ -1700,7 +1789,7 @@ function PlayPageClient() {
             )}
           </h1>
         </div>
-        {isHlsUrl && nativeSupported && (
+        {isHlsUrl && engine && (
           <details
             className='text-sm text-gray-600 dark:text-gray-300'
             onToggle={(event) => {
@@ -1710,20 +1799,26 @@ function PlayPageClient() {
             <summary className='cursor-pointer'>投屏诊断</summary>
             <div className='mt-2 space-y-2 rounded-lg bg-gray-100 p-3 dark:bg-gray-800'>
               <p>
-                {nativeMode ? '原生 HLS' : 'HLS.js'} ·{' '}
+                当前播放器 · {nativeMode ? '原生内置 HLS' : 'HLS.js'} ·{' '}
                 {castStatus || '请刷新状态'}
               </p>
+              {engine.reason && <p>{engine.reason}</p>}
               <p>
-                投屏前可切换播放方式，仅本页生效。原生模式不执行网页去广告。浏览器可能无法检测夸克等应用的投屏。
+                {savedPreference
+                  ? '手动选择会保存在此浏览器。'
+                  : '无法保存偏好，仅本页生效。'}
+                原生模式不执行网页去广告。浏览器可能无法检测夸克等应用的投屏。
               </p>
               <div className='flex flex-wrap gap-4'>
-                {hlsJsSupported && (
+                {nativeSupported && hlsJsSupported && (
                   <button
                     type='button'
                     className='text-green-700 dark:text-green-400'
-                    onClick={switchPlaybackMode}
+                    onClick={() =>
+                      selectEngine(nativeMode ? 'hlsjs' : 'native')
+                    }
                   >
-                    {nativeMode ? '切回 HLS.js' : '切换到原生 HLS'}
+                    {nativeMode ? '切换到 HLS.js' : '切换到原生 HLS'}
                   </button>
                 )}
                 <button type='button' onClick={refreshCastStatus}>
